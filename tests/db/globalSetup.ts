@@ -1,0 +1,21 @@
+import { execFileSync } from 'node:child_process';
+import pg from 'pg';
+import { testDatabaseUrl, testRedisUrl } from './env.js';
+
+/** Creates the test database if needed and applies all migrations. */
+export async function setup(): Promise<void> {
+  const url = testDatabaseUrl();
+  testRedisUrl();
+  const dbName = new URL(url).pathname.slice(1);
+  const adminUrl = new URL(url);
+  adminUrl.pathname = '/postgres';
+  const client = new pg.Client({ connectionString: adminUrl.toString() });
+  await client.connect();
+  try {
+    const exists = await client.query('SELECT 1 FROM pg_database WHERE datname = $1', [dbName]);
+    if (exists.rowCount === 0) await client.query(`CREATE DATABASE "${dbName.replace(/"/g, '')}"`);
+  } finally {
+    await client.end();
+  }
+  execFileSync('npx', ['prisma', 'migrate', 'deploy'], { env: { ...process.env, DATABASE_URL: url }, stdio: 'pipe' });
+}

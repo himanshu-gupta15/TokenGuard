@@ -1,0 +1,95 @@
+// TokenGuard data model. Migrations live in prisma/migrations; some constraints Prisma cannot
+// express (partial unique indexes) are added by hand in the migration SQL.
+
+generator client {
+  provider               = "prisma-client"
+  output                 = "../src/generated/prisma"
+  moduleFormat           = "esm"
+  importFileExtension    = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum TenantStatus {
+  ACTIVE
+  DISABLED
+}
+
+model Tenant {
+  id          String               @id @default(uuid())
+  name        String
+  status      TenantStatus         @default(ACTIVE)
+  createdAt   DateTime             @default(now())
+  updatedAt   DateTime             @updatedAt
+  apiKeys     ApiKey[]
+  credentials ProviderCredential[]
+}
+
+model ApiKey {
+  id            String    @id @default(uuid())
+  tenantId      String
+  tenant        Tenant    @relation(fields: [tenantId], references: [id])
+  name          String
+  /// Visible part, e.g. "tg_live_ab12cd34". Safe to show and log.
+  prefix        String
+  /// SHA-256 hex of the full key. The plaintext key is never stored.
+  keyHash       String    @unique
+  /// Public model ids this key may use. Empty = every enabled model.
+  allowedModels String[]
+  expiresAt     DateTime?
+  revokedAt     DateTime?
+  createdAt     DateTime  @default(now())
+
+  @@index([tenantId])
+}
+
+/// Provider API keys, encrypted with AES-256-GCM.
+/// tenantId NULL = gateway-wide key; set = that tenant's own key, which takes precedence.
+/// Uniqueness: (provider, tenantId) for tenant keys, plus a partial unique index on
+/// provider WHERE tenantId IS NULL (in the migration), because NULLs are distinct in Postgres.
+model ProviderCredential {
+  id         String   @id @default(uuid())
+  provider   String
+  tenantId   String?
+  /// Cascade: a deleted tenant's own key must never become gateway-wide (SET NULL would do that).
+  tenant     Tenant?  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  ciphertext Bytes
+  iv         Bytes
+  authTag    Bytes
+  /// Which master key encrypted this row, for future master-key rotation.
+  keyVersion Int      @default(1)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@unique([provider, tenantId])
+}
+
+/// One public model id. Where requests for it go lives in ModelRoute (ordered fallback chain).
+model Model {
+  id        String       @id
+  enabled   Boolean      @default(true)
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+  routes    ModelRoute[]
+}
+
+/// One step of a model's fallback chain: a provider + upstream model, tried in `position` order.
+/// Capabilities and limits are per route, because fallbacks can be different models
+/// (e.g. groq llama-3.3-70b -> openrouter llama-3.3-70b -> gemini-2.5-flash).
+model ModelRoute {
+  id               String  @id @default(uuid())
+  modelId          String
+  model            Model   @relation(fields: [modelId], references: [id], onDelete: Cascade)
+  position         Int
+  provider         String
+  upstreamModel    String
+  contextWindow    Int
+  maxOutputTokens  Int?
+  supportsTools    Boolean @default(false)
+  supportsVision   Boolean @default(false)
+  supportsJsonMode Boolean @default(false)
+
+  @@unique([modelId, position])
+}

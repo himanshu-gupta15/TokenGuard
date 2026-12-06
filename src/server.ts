@@ -1,0 +1,106 @@
+import { createApp } from './app.js';
+import { ConfigError, loadConfig, type Config } from './config.js';
+import { createPgPool, postgresCheck } from './db/postgres.js';
+import { qdrantCheck } from './db/qdrant.js';
+import { createRedis, redisCheck } from './db/redis.js';
+import { DEFAULT_BLOCK_SECONDS, RedisKeyCache } from './auth/keyCache.js';
+import { createPrisma } from './db/prisma.js';
+import { PrismaStore } from './db/prismaStore.js';
+import { createGateway } from './gateway.js';
+import { createLifecycle, gracefulShutdown } from './lifecycle.js';
+import { createLogger } from './logger.js';
+
+function readConfig(): Config {
+  try {
+    return loadConfig();
+  } catch (err) {
+    if (err instanceof ConfigError) {
+      // The logger is not configured yet; write straight to stderr and refuse to start.
+      process.stderr.write(`${err.message}\n`);
+      process.exit(1);
+    }
+    throw err;
+  }
+}
+
+function main(): void {
+  const config = readConfig();
+  const logger = createLogger({ level: config.LOG_LEVEL, pretty: config.LOG_PRETTY });
+  const critical = new Set(config.READY_CRITICAL_COMPONENTS);
+
+  const redis = createRedis(config.REDIS_URL, logger);
+  const pgPool = createPgPool(config.DATABASE_URL, logger);
+  const lifecycle = createLifecycle();
+  const prisma = createPrisma(pgPool);
+  const keyCache = new RedisKeyCache(redis, {
+    positiveSeconds: config.KEY_CACHE_TTL_SECONDS,
+    negativeSeconds: config.KEY_NEGATIVE_CACHE_TTL_SECONDS,
+    blockSeconds: DEFAULT_BLOCK_SECONDS,
+  });
+  const gateway = createGateway(config, new PrismaStore(prisma), keyCache, logger);
+
+  const app = createApp({
+    config,
+    logger,
+    drain: lifecycle,
+    routes: gateway.routes,
+    checks: [
+      redisCheck(redis, critical.has('redis')),
+      postgresCheck(pgPool, critical.has('postgres')),
+      qdrantCheck(config.QDRANT_URL, config.QDRANT_API_KEY, critical.has('qdrant')),
+    ],
+  });
+
+  const server = app.listen(config.PORT, config.HOST, () => {
+    logger.info({ host: config.HOST, port: config.PORT, env: config.NODE_ENV }, 'tokenguard listening');
+  });
+  // Long LLM streams must not be cut by Node's default request timeout; our own timeouts handle that.
+  server.requestTimeout = 0;
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
+
+  let shuttingDown = false;
+  const shutdown = (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    logger.info({ signal }, 'received shutdown signal');
+    // Backstop in case a hook hangs.
+    setTimeout(() => {
+      logger.error('shutdown did not finish in time; exiting');
+      process.exit(1);
+    }, config.SHUTDOWN_TIMEOUT_MS + 10_000).unref();
+
+    gracefulShutdown({
+      server,
+      lifecycle,
+      logger,
+      timeoutMs: config.SHUTDOWN_TIMEOUT_MS,
+      hooks: [
+        // Phase 3 adds: flush usage buffer (must run before Redis closes).
+        // Runs after the HTTP server drained, so no stream still needs a provider connection.
+        { name: 'provider-connections', run: () => gateway.agent.close() },
+        {
+          name: 'redis',
+          // quit() waits for pending replies but rejects when disconnected; then just drop the socket.
+          run: async () => {
+            if (redis.status === 'ready') await redis.quit();
+            else redis.disconnect();
+          },
+        },
+        { name: 'postgres', run: async () => {
+          await prisma.$disconnect();
+          await pgPool.end();
+        } },
+      ],
+    })
+      .then(() => process.exit(0))
+      .catch((err: unknown) => {
+        logger.error({ error: err instanceof Error ? err.message : String(err) }, 'shutdown failed');
+        process.exit(1);
+      });
+  };
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
+}
+
+main();
