@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { budgetMonth, monthRange, type BudgetStore } from '../accounting/budget.js';
 import { microsToUsd, type PriceBook } from '../accounting/pricing.js';
 import type { KeyCache } from '../auth/keyCache.js';
+import type { CacheService } from '../cache/cacheService.js';
 import { generateApiKey } from '../crypto/apiKeys.js';
 import { credentialContext, type SecretBox } from '../crypto/secretBox.js';
 import type { SpendSource } from '../db/clickhouse.js';
@@ -22,6 +23,7 @@ import {
   type ModelRoute,
   type Store,
   type Tenant,
+  type TenantSettings,
 } from '../db/store.js';
 import { ApiError, errors } from '../errors.js';
 import { asyncHandler } from '../middleware/asyncHandler.js';
@@ -39,6 +41,7 @@ export interface AdminDeps {
   prices: PriceBook;
   budgets: BudgetStore;
   spend: SpendSource | null;
+  cache: CacheService;
   now?: () => number;
 }
 
@@ -57,6 +60,7 @@ const tenantJson = (t: Tenant) => ({
   name: t.name,
   status: t.status,
   monthly_budget_usd: t.monthlyBudgetUsd,
+  cache_similarity_threshold: t.cacheSimilarityThreshold,
   created_at: t.createdAt.toISOString(),
 });
 const keyJson = (k: ApiKeyRecord) => ({
@@ -104,8 +108,12 @@ const usd = z
 const limit = z.number().int().positive().max(1_000_000_000);
 const atLeastOne = (body: object) => Object.values(body).some((v) => v !== undefined);
 const tenantPatchBody = z
-  .object({ status: z.enum(['active', 'disabled']).optional(), monthly_budget_usd: usd.nullable().optional() })
-  .refine(atLeastOne, 'set at least one of status, monthly_budget_usd');
+  .object({
+    status: z.enum(['active', 'disabled']).optional(),
+    monthly_budget_usd: usd.nullable().optional(),
+    cache_similarity_threshold: z.number().min(0).max(1).nullable().optional(),
+  })
+  .refine(atLeastOne, 'set at least one of status, monthly_budget_usd, cache_similarity_threshold');
 const keyLimitsBody = z
   .object({ rpm_limit: limit.nullable().optional(), tpm_limit: limit.nullable().optional(), monthly_budget_usd: usd.nullable().optional() })
   .refine(atLeastOne, 'set at least one of rpm_limit, tpm_limit, monthly_budget_usd');
@@ -190,7 +198,10 @@ export function adminRouter(deps: AdminDeps): Router {
       let tenant = await deps.store.getTenant(id);
       if (!tenant) throw notFound('tenant');
       if (body.status !== undefined) tenant = await deps.store.setTenantStatus(id, body.status);
-      if (tenant && body.monthly_budget_usd !== undefined) tenant = await deps.store.setTenantBudget(id, body.monthly_budget_usd);
+      const settings: Partial<TenantSettings> = {};
+      if (body.monthly_budget_usd !== undefined) settings.monthlyBudgetUsd = body.monthly_budget_usd;
+      if (body.cache_similarity_threshold !== undefined) settings.cacheSimilarityThreshold = body.cache_similarity_threshold;
+      if (tenant && Object.keys(settings).length > 0) tenant = await deps.store.updateTenantSettings(id, settings);
       if (!tenant) throw notFound('tenant');
       // Cached entries carry the tenant status and budget, so any change drops all of the tenant's keys.
       await invalidate(() => deps.keyCache.invalidateTenant(tenant.id));
@@ -289,6 +300,20 @@ export function adminRouter(deps: AdminDeps): Router {
           keys.map(async (k) => ({ id: k.id, prefix: k.prefix, monthly_budget_usd: k.monthlyBudgetUsd, ...(await spent('key', k.id)) })),
         ),
       });
+    }),
+  );
+
+  router.delete(
+    '/admin/tenants/:id/cache',
+    asyncHandler(async (req, res) => {
+      const tenant = await deps.store.getTenant(req.params.id ?? '');
+      if (!tenant) throw notFound('tenant');
+      try {
+        const result = await deps.cache.purge(tenant.id);
+        res.json({ tenant_id: tenant.id, purged: true, exact_entries: result.exactEntries });
+      } catch {
+        throw new ApiError(503, 'The cache could not be purged (Redis or Qdrant unavailable). Please retry.', 'service_unavailable_error', 'cache_unavailable');
+      }
     }),
   );
 

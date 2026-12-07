@@ -32,3 +32,12 @@ export function testClickHouse(): { url: string; username: string; password: str
     database,
   };
 }
+
+/** e.g. http://localhost:6333. Tests use their own collection prefix and delete it between tests. */
+export function testQdrantUrl(): string {
+  const url = process.env.TEST_QDRANT_URL;
+  if (!url) throw new Error('TEST_QDRANT_URL is required for npm run test:db (e.g. http://localhost:6333)');
+  return url;
+}
+
+export const TEST_QDRANT_COLLECTION = 'tokenguard_test_cache';

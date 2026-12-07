@@ -29,6 +29,7 @@ export const cachedKeySchema = z.object({
   tpmLimit: z.number().nullable(),
   keyBudgetUsd: z.number().nullable(),
   tenantBudgetUsd: z.number().nullable(),
+  tenantCacheThreshold: z.number().nullable(),
 });
 export type CachedKey = z.infer<typeof cachedKeySchema>;
 

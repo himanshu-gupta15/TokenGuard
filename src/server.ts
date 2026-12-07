@@ -2,6 +2,8 @@ import { RedisBudgetStore } from './accounting/budget.js';
 import { RedisRateLimiter } from './accounting/rateLimiter.js';
 import { RedisSpillQueue } from './accounting/usageBuffer.js';
 import { createApp } from './app.js';
+import { RedisExactCache } from './cache/exactCache.js';
+import { QdrantVectorStore } from './cache/vectorStore.js';
 import { ClickHouseUsageStore, clickhouseCheck, createClickHouse, ensureClickHouseSchema } from './db/clickhouse.js';
 import { ConfigError, loadConfig, type Config } from './config.js';
 import { createPgPool, postgresCheck } from './db/postgres.js';
@@ -61,6 +63,15 @@ function main(): void {
       usageSink: usageStore,
       spend: usageStore,
       spill: new RedisSpillQueue(redis),
+    },
+    cache: {
+      exact: new RedisExactCache(redis),
+      vectors: new QdrantVectorStore({
+        url: config.QDRANT_URL,
+        apiKey: config.QDRANT_API_KEY,
+        collection: config.QDRANT_COLLECTION,
+        timeoutMs: config.QDRANT_TIMEOUT_MS,
+      }),
     },
   });
 

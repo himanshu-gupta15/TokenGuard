@@ -119,7 +119,7 @@ function invalid(message: string, param: string): ApiError {
   return new ApiError(400, message, 'invalid_request_error', 'invalid_request', param);
 }
 
-function firstIssue(error: z.ZodError, prefix: PropertyKey[]): ApiError {
+export function firstIssue(error: z.ZodError, prefix: PropertyKey[]): ApiError {
   const issue = error.issues[0];
   if (!issue) return invalid('Invalid request.', formatParam(prefix));
   const path = [...prefix, ...issue.path];

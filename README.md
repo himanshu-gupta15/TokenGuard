@@ -105,6 +105,37 @@ curl -X POST localhost:8080/admin/prices -H "Authorization: Bearer $ADMIN_TOKEN"
   -d '{"provider": "groq", "upstream_model": "llama-3.3-70b-versatile", "input_per_mtok": 0.59, "output_per_mtok": 0.79}'
 ```
 
+## Caching
+
+Chat completions are cached in two layers, checked in order:
+
+1. **Exact** (Redis): the same tenant, model, messages and parameters get the stored answer.
+2. **Semantic** (Qdrant, when `EMBEDDING_PROVIDER` is set): a request whose conversation is close enough to a cached one (cosine similarity ≥ the tenant's threshold, default `CACHE_SIMILARITY_THRESHOLD=0.95`) gets that answer, but only if a **number/entity guard** finds the same numbers, dates, names, negation and comparison words in both. "What is 15% of 200?" never gets the answer for "What is 15% of 300?".
+
+Every response says what happened: `x-tokenguard-cache: hit-exact | hit-semantic | miss | bypass`, plus `x-tokenguard-cache-similarity` on semantic hits. A cached answer asked for as a stream is replayed as normal SSE chunks.
+
+- **Tenants never share answers**: the tenant id is part of the exact key and a mandatory Qdrant filter.
+- **Separate namespaces**: a different model, system prompt or parameter set is a different cache space.
+- **Not cached**: `temperature` above `CACHE_MAX_TEMPERATURE` (0.3; no temperature is cacheable), `n` > 1, tools or function calling, images or other non-text content, `seed`, `logprobs`. Clients can skip the cache with `x-tokenguard-cache: skip` or `Cache-Control: no-cache`. Only complete answers are stored (one choice, `finish_reason: stop`, not empty).
+- **Single-flight**: when many identical requests arrive together, one calls the provider and the rest wait (up to `CACHE_LOCK_WAIT_MS`) for its answer. If it fails, they go to the provider themselves.
+- **The cache never fails a request**: Redis, Qdrant or the embedding API being down, slow or hanging is logged and treated as a miss.
+- **TTL and size**: entries expire after `CACHE_TTL_SECONDS` (1 h); each tenant keeps at most `CACHE_MAX_ENTRIES_PER_TENANT` (10 000), oldest evicted.
+- **Accounting**: a hit counts toward the request rate limit but costs 0 tokens and $0; its usage event records `cost_saved_usd`.
+
+```bash
+# Turn on semantic caching (gateway-wide OpenAI key, text-embedding-3-small)
+EMBEDDING_PROVIDER=openai
+# A stricter threshold for one tenant (null = back to the default)
+curl -X PATCH localhost:8080/admin/tenants/$TENANT_ID -H "Authorization: Bearer $ADMIN_TOKEN" -H 'content-type: application/json' \
+  -d '{"cache_similarity_threshold": 0.97}'
+# Purge one tenant's cache (Redis and Qdrant)
+curl -X DELETE localhost:8080/admin/tenants/$TENANT_ID/cache -H "Authorization: Bearer $ADMIN_TOKEN"
+```
+
+## Embeddings
+
+`POST /v1/embeddings` works like OpenAI's (`input` as a string, up to 2048 strings, or token arrays; `encoding_format` float or base64; `dimensions`), through any model whose routes point at an embedding model, for example `{"id": "text-embedding-3-small", "routes": [{"provider": "openai", "upstream_model": "text-embedding-3-small", ...}]}`. It gets the same auth, fallbacks, rate limits, budgets and usage events as chat. Gemini embedding models are translated automatically (text input only).
+
 ## Admin API
 
 All `/admin/*` routes take `Authorization: Bearer $ADMIN_TOKEN` (gateway API keys are refused).
@@ -113,8 +144,9 @@ All `/admin/*` routes take `Authorization: Bearer $ADMIN_TOKEN` (gateway API key
 | --- | --- |
 | `POST /admin/tenants` `{name}` | Create a tenant |
 | `GET /admin/tenants/{id}` | Read a tenant |
-| `PATCH /admin/tenants/{id}` `{status?: active\|disabled, monthly_budget_usd?}` | Enable/disable or set the monthly budget; all of the tenant's cached keys are dropped immediately |
+| `PATCH /admin/tenants/{id}` `{status?: active\|disabled, monthly_budget_usd?, cache_similarity_threshold?}` | Enable/disable, set the monthly budget or the semantic cache threshold (0–1, `null` = default); all of the tenant's cached keys are dropped immediately |
 | `GET /admin/tenants/{id}/spend` | This month's spend and budget for the tenant and each key |
+| `DELETE /admin/tenants/{id}/cache` | Purge the tenant's cached answers (Redis and Qdrant); 503 `cache_unavailable` if a cache backend is down |
 | `POST /admin/tenants/{id}/keys` `{name, allowed_models?, expires_at?, rpm_limit?, tpm_limit?, monthly_budget_usd?}` | Create an API key; the plaintext `key` is returned once |
 | `PATCH /admin/keys/{id}` `{rpm_limit?, tpm_limit?, monthly_budget_usd?}` | Change a key's limits (applies on the next request) |
 | `POST /admin/prices` `{provider, upstream_model, input_per_mtok, output_per_mtok, effective_from?}` | Add a price (now or later, never back-dated) |
@@ -215,6 +247,11 @@ On SIGTERM/SIGINT: mark draining, stop accepting connections, let in-flight requ
 - **Rebuilt budget counters can miss recent spend.** When a budget counter is missing from Redis (new month, Redis restart or eviction) it is rebuilt from ClickHouse. Events still in a gateway's buffer (up to `USAGE_FLUSH_INTERVAL_MS`, or longer while ClickHouse is down) and requests still in flight are not in that sum, so the counter can start a little low.
 - **Long streams count their tokens when they start.** Tokens are reconciled against the rate window when a request ends; if it ends after its entry has left the window (a stream longer than `RATE_LIMIT_WINDOW_MS`), the correction is skipped.
 - **A crash loses in-memory usage events.** Up to one flush interval of events (more while ClickHouse is down) lives only in process memory; graceful shutdown writes or spills them, a crash does not. A crash also leaves that request's budget reservation in the counter (over-counting, never under) until the counter expires.
+- **The entity guard relies on capital letters.** Names written in lower case ("who founded apple" vs "who founded microsoft") are not recognized as entities, so only the similarity threshold separates them. Keep the threshold high (0.95 default) for tenants whose users type in lower case.
+- **The semantic cache can miss good paraphrases.** The guard rejects a candidate when numbers, dates, names or negation differ in any way, including harmless differences ("in 2024" added to a question). This is deliberate: a miss costs one provider call, a wrong hit returns a wrong answer.
+- **Qdrant stores the prompt text and the answer** of every cached request (to run the guard and serve hits). Until PII redaction (Phase 5) is enabled, this includes whatever personal data users send.
+- **A purge does not stop requests already in flight.** A request that started before `DELETE /admin/tenants/:id/cache` can store its answer just after the purge.
+- **Waiters on a slow answer give up after `CACHE_LOCK_WAIT_MS`.** If the first of many identical requests takes longer than that (a long generation), the others call the provider themselves.
 - **Admin changes to models, provider keys and prices take up to 30 seconds to reach other instances** (`REGISTRY_CACHE_TTL_MS`). The instance that handled the admin call applies them at once. API-key revocation and tenant disabling are immediate everywhere (they go through Redis).
 
 ## Design decisions

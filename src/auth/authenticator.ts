@@ -16,6 +16,8 @@ export interface AuthContext {
   /** USD per month; null = no limit. */
   keyBudgetUsd: number | null;
   tenantBudgetUsd: number | null;
+  /** Semantic cache threshold; null = gateway default. */
+  tenantCacheThreshold: number | null;
 }
 
 export interface KeyLookup {
@@ -61,6 +63,7 @@ export function toCachedKey(record: KeyWithTenant): CachedKey {
     tpmLimit: record.tpmLimit,
     keyBudgetUsd: record.monthlyBudgetUsd,
     tenantBudgetUsd: record.tenantBudgetUsd,
+    tenantCacheThreshold: record.tenantCacheThreshold,
   };
 }
 
@@ -126,6 +129,7 @@ export class Authenticator {
       tpmLimit: entry.tpmLimit,
       keyBudgetUsd: entry.keyBudgetUsd,
       tenantBudgetUsd: entry.tenantBudgetUsd,
+      tenantCacheThreshold: entry.tenantCacheThreshold,
     };
   }
 

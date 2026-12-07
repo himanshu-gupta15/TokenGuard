@@ -6,6 +6,10 @@ import { PriceBook } from './accounting/pricing.js';
 import { MemoryRateLimiter, type RateLimiter } from './accounting/rateLimiter.js';
 import { UsageBuffer, type SpillQueue } from './accounting/usageBuffer.js';
 import { Authenticator } from './auth/authenticator.js';
+import { CacheService } from './cache/cacheService.js';
+import { DEFAULT_EMBEDDING_MODELS, ProviderEmbedder, type Embedder } from './cache/embeddings.js';
+import { MemoryExactCache, type ExactCache } from './cache/exactCache.js';
+import { MemoryVectorStore, type VectorStore } from './cache/vectorStore.js';
 import type { KeyCache } from './auth/keyCache.js';
 import type { Config } from './config.js';
 import { SecretBox } from './crypto/secretBox.js';
@@ -19,6 +23,7 @@ import { createAdapters, ProviderRegistry, type ProviderBaseUrls } from './provi
 import { CircuitBreaker } from './reliability/circuitBreaker.js';
 import { adminRouter } from './routes/admin.js';
 import { chatRouter } from './routes/chat.js';
+import { embeddingsRouter } from './routes/embeddings.js';
 import { modelsRouter } from './routes/models.js';
 
 export type GatewayConfig = Pick<
@@ -56,7 +61,31 @@ export type GatewayConfig = Pick<
   | 'USAGE_BATCH_SIZE'
   | 'USAGE_BUFFER_MAX'
   | 'USAGE_SPILL_MAX'
+  | 'CACHE_ENABLED'
+  | 'CACHE_TTL_SECONDS'
+  | 'CACHE_MAX_ENTRIES_PER_TENANT'
+  | 'CACHE_MAX_TEMPERATURE'
+  | 'CACHE_SIMILARITY_THRESHOLD'
+  | 'CACHE_CONTEXT_MESSAGES'
+  | 'CACHE_LOCK_TTL_MS'
+  | 'CACHE_LOCK_WAIT_MS'
+  | 'CACHE_OP_TIMEOUT_MS'
+  | 'EMBEDDING_PROVIDER'
+  | 'EMBEDDING_MODEL'
+  | 'EMBEDDING_TIMEOUT_MS'
 >;
+
+/** Where cached answers live. The server passes Redis/Qdrant; tests use memory. */
+export interface CacheBackends {
+  exact: ExactCache;
+  vectors: VectorStore | null;
+  /** Overrides the embedder built from EMBEDDING_PROVIDER (tests). */
+  embedder?: Embedder | null;
+}
+
+export function memoryCache(now?: () => number): CacheBackends & { exact: MemoryExactCache; vectors: MemoryVectorStore } {
+  return { exact: new MemoryExactCache(now), vectors: new MemoryVectorStore() };
+}
 
 /** Where limits, budgets and usage live. The server passes Redis/ClickHouse; tests use memory. */
 export interface AccountingBackends {
@@ -84,6 +113,7 @@ export interface Gateway {
   admission: Admission;
   /** Flush it on shutdown, before Redis closes. */
   usage: UsageBuffer;
+  cache: CacheService;
 }
 
 export function providerBaseUrls(config: GatewayConfig): ProviderBaseUrls {
@@ -104,6 +134,8 @@ export interface GatewayOptions {
   random?: () => number;
   /** Defaults to in-memory backends (tests); the server passes Redis and ClickHouse. */
   accounting?: AccountingBackends;
+  /** Defaults to in-memory backends (tests); the server passes Redis and Qdrant. */
+  cache?: CacheBackends;
 }
 
 /** Wires services and routes. The server passes real Postgres/Redis; tests pass in-memory ones. */
@@ -150,6 +182,33 @@ export function createGateway(config: GatewayConfig, store: Store, keyCache: Key
     spillMax: config.USAGE_SPILL_MAX,
   });
   usage.start();
+
+  const cacheBackends = options.cache ?? memoryCache(now);
+  const embedder =
+    cacheBackends.embedder !== undefined
+      ? cacheBackends.embedder
+      : config.EMBEDDING_PROVIDER === 'none'
+        ? null
+        : new ProviderEmbedder(config.EMBEDDING_PROVIDER, config.EMBEDDING_MODEL ?? DEFAULT_EMBEDDING_MODELS[config.EMBEDDING_PROVIDER], registry, agent);
+  const cache = new CacheService(
+    cacheBackends.exact,
+    cacheBackends.vectors,
+    embedder,
+    {
+      enabled: config.CACHE_ENABLED,
+      ttlSeconds: config.CACHE_TTL_SECONDS,
+      maxEntriesPerTenant: config.CACHE_MAX_ENTRIES_PER_TENANT,
+      maxTemperature: config.CACHE_MAX_TEMPERATURE,
+      defaultThreshold: config.CACHE_SIMILARITY_THRESHOLD,
+      contextMessages: config.CACHE_CONTEXT_MESSAGES,
+      lockTtlMs: config.CACHE_LOCK_TTL_MS,
+      lockWaitMs: config.CACHE_LOCK_WAIT_MS,
+      embeddingTimeoutMs: config.EMBEDDING_TIMEOUT_MS,
+      opTimeoutMs: config.CACHE_OP_TIMEOUT_MS,
+    },
+    logger,
+    now,
+  );
   const routes = [
     chatRouter({
       authenticator,
@@ -172,6 +231,22 @@ export function createGateway(config: GatewayConfig, store: Store, keyCache: Key
       random: options.random,
       streams: options.streams,
       accounting: { admission, prices, usage },
+      cache,
+    }),
+    embeddingsRouter({
+      authenticator,
+      registry,
+      dispatcher: agent,
+      breaker,
+      retry: {
+        maxRetries: config.RETRY_MAX_RETRIES,
+        baseDelayMs: config.RETRY_BASE_DELAY_MS,
+        maxDelayMs: config.RETRY_MAX_DELAY_MS,
+        retryAfterMaxMs: config.RETRY_AFTER_MAX_MS,
+      },
+      timeouts: { attemptMs: config.PROVIDER_TIMEOUT_MS, requestMs: config.REQUEST_TIMEOUT_MS },
+      random: options.random,
+      accounting: { admission, prices, usage },
     }),
     modelsRouter({ authenticator, registry }),
     adminRouter({
@@ -184,7 +259,8 @@ export function createGateway(config: GatewayConfig, store: Store, keyCache: Key
       prices,
       budgets: backends.budgets,
       spend: backends.spend,
+      cache,
     }),
   ];
-  return { routes, authenticator, registry, secretBox, breaker, agent, prices, admission, usage };
+  return { routes, authenticator, registry, secretBox, breaker, agent, prices, admission, usage, cache };
 }

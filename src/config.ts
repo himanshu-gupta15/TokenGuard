@@ -119,6 +119,29 @@ const envSchema = z.object({
   DEFAULT_PRICE_INPUT_PER_MTOK: price.optional(),
   DEFAULT_PRICE_OUTPUT_PER_MTOK: price.optional(),
 
+  // --- Cache ---
+  CACHE_ENABLED: z.stringbool().default(true),
+  CACHE_TTL_SECONDS: z.coerce.number().int().positive().default(3600),
+  CACHE_MAX_ENTRIES_PER_TENANT: z.coerce.number().int().positive().default(10_000),
+  /** Requests with a higher temperature are not cached (absent = cacheable). */
+  CACHE_MAX_TEMPERATURE: z.coerce.number().min(0).max(2).default(0.3),
+  /** Semantic hit threshold (cosine similarity) for tenants without their own. */
+  CACHE_SIMILARITY_THRESHOLD: z.coerce.number().min(0).max(1).default(0.95),
+  /** Earlier messages embedded together with the last user message. */
+  CACHE_CONTEXT_MESSAGES: z.coerce.number().int().min(0).max(20).default(2),
+  /** Single-flight: how long the first request holds the lock, and how long others wait. */
+  CACHE_LOCK_TTL_MS: positiveMs(30_000),
+  CACHE_LOCK_WAIT_MS: positiveMs(5_000),
+  /** A Redis or Qdrant cache call slower than this is treated as a miss (fail open). */
+  CACHE_OP_TIMEOUT_MS: positiveMs(1_000),
+  /** Semantic cache embeddings, with the provider's gateway-wide credential. none = exact cache only. */
+  EMBEDDING_PROVIDER: z.enum(['none', 'openai', 'gemini', 'mock']).default('none'),
+  /** Defaults: openai text-embedding-3-small, gemini text-embedding-004, mock mock-embed. */
+  EMBEDDING_MODEL: z.string().min(1).max(256).optional(),
+  EMBEDDING_TIMEOUT_MS: positiveMs(2_000),
+  QDRANT_COLLECTION: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, 'must be letters, digits, _ or -').default('tokenguard_cache'),
+  QDRANT_TIMEOUT_MS: positiveMs(1_000),
+
   // --- Usage pipeline (ClickHouse) ---
   USAGE_FLUSH_INTERVAL_MS: positiveMs(1_000),
   USAGE_BATCH_SIZE: z.coerce.number().int().positive().max(100_000).default(500),

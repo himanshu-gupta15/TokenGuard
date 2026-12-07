@@ -1,3 +1,6 @@
+import { MemoryExactCache } from '../../src/cache/exactCache.js';
+import { MemoryVectorStore } from '../../src/cache/vectorStore.js';
+import { defineCacheContract } from '../contract/cache.contract.js';
 import { MemoryBudgetStore } from '../../src/accounting/budget.js';
 import { MemoryRateLimiter } from '../../src/accounting/rateLimiter.js';
 import { MemorySpillQueue } from '../../src/accounting/usageBuffer.js';
@@ -39,6 +42,19 @@ defineAccountingContract('memory', async () => {
     limiter: new MemoryRateLimiter(() => clock),
     budgets: new MemoryBudgetStore(),
     spill: new MemorySpillQueue(),
+    advance: async (ms) => {
+      clock += ms;
+    },
+  };
+});
+
+defineCacheContract('memory', async () => {
+  let clock = Date.now();
+  const now = () => clock;
+  return {
+    exact: new MemoryExactCache(now),
+    vectors: new MemoryVectorStore(),
+    now,
     advance: async (ms) => {
       clock += ms;
     },

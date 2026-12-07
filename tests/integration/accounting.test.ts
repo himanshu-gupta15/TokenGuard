@@ -20,9 +20,11 @@ beforeAll(async () => {
 afterAll(async () => {
   await mock.close();
 });
+// These tests are about accounting: the cache (Phase 4) is off so identical requests reach the provider.
+const NO_CACHE = { CACHE_ENABLED: 'false' };
 beforeEach(async () => {
   mock.reset();
-  gw = await buildGateway({ mockUrl: mock.url });
+  gw = await buildGateway({ mockUrl: mock.url, env: NO_CACHE });
 });
 
 const hi = [{ role: 'user', content: 'Say hi' }];
@@ -127,7 +129,7 @@ describe('Redis unavailable (RATE_LIMIT_FAILURE_MODE)', () => {
   });
 
   it('fail_closed: 503 rate_limit_unavailable and no provider call', async () => {
-    gw = await buildGateway({ mockUrl: mock.url, env: { RATE_LIMIT_FAILURE_MODE: 'fail_closed' } });
+    gw = await buildGateway({ mockUrl: mock.url, env: { ...NO_CACHE, RATE_LIMIT_FAILURE_MODE: 'fail_closed' } });
     limiter().failing = true;
     const res = await chat({ model: 'mock-small', messages: hi });
     expect(res.status).toBe(503);
@@ -139,7 +141,7 @@ describe('Redis unavailable (RATE_LIMIT_FAILURE_MODE)', () => {
 
 describe('budgets', () => {
   it('429 budget_exceeded once a tenant budget is reached, with Retry-After until next month', async () => {
-    await gw.store.setTenantBudget(gw.tenantId, 0);
+    await gw.store.updateTenantSettings(gw.tenantId, { monthlyBudgetUsd: 0 });
     const key = await gw.newKey();
     const res = await chat({ model: 'mock-small', messages: hi }, key.plaintext);
     expect(res.status).toBe(429);
@@ -205,7 +207,7 @@ describe('budgets', () => {
 
   it('rebuilds a missing counter from recorded spend', async () => {
     const backends = memoryAccounting();
-    gw = await buildGateway({ mockUrl: mock.url, accounting: backends });
+    gw = await buildGateway({ mockUrl: mock.url, accounting: backends, env: NO_CACHE });
     const key = await gw.newKey({ monthlyBudgetUsd: 1 });
     await backends.usageStore.insert({
       id: 'earlier',
@@ -220,14 +222,14 @@ describe('budgets', () => {
   it('counter missing and ClickHouse down: fail_open serves, fail_closed answers 503', async () => {
     const open = memoryAccounting();
     open.usageStore.failing = true;
-    gw = await buildGateway({ mockUrl: mock.url, accounting: open });
+    gw = await buildGateway({ mockUrl: mock.url, accounting: open, env: NO_CACHE });
     let key = await gw.newKey({ monthlyBudgetUsd: 1 });
     expect((await chat({ model: 'mock-small', messages: hi }, key.plaintext)).status).toBe(200);
     expect(gw.lines().some((l) => l.includes('budget accounting unavailable'))).toBe(true);
 
     const closed = memoryAccounting();
     closed.usageStore.failing = true;
-    gw = await buildGateway({ mockUrl: mock.url, accounting: closed, env: { RATE_LIMIT_FAILURE_MODE: 'fail_closed' } });
+    gw = await buildGateway({ mockUrl: mock.url, accounting: closed, env: { ...NO_CACHE, RATE_LIMIT_FAILURE_MODE: 'fail_closed' } });
     key = await gw.newKey({ monthlyBudgetUsd: 1 });
     const res = await chat({ model: 'mock-small', messages: hi }, key.plaintext);
     expect(res.status).toBe(503);
@@ -235,10 +237,10 @@ describe('budgets', () => {
   });
 
   it('budget rejection gives the reserved tokens back to the rate window', async () => {
-    await gw.store.setTenantBudget(gw.tenantId, 0);
+    await gw.store.updateTenantSettings(gw.tenantId, { monthlyBudgetUsd: 0 });
     const key = await gw.newKey({ tpmLimit: 1000 });
     expect((await chat({ model: 'mock-small', messages: hi, max_tokens: 900 }, key.plaintext)).status).toBe(429);
-    await gw.store.setTenantBudget(gw.tenantId, null);
+    await gw.store.updateTenantSettings(gw.tenantId, { monthlyBudgetUsd: null });
     await gw.cache.invalidateTenant(gw.tenantId);
     expect((await chat({ model: 'mock-small', messages: hi, max_tokens: 900 }, key.plaintext)).status).toBe(200);
   });
@@ -269,7 +271,7 @@ describe('usage events and pricing', () => {
       final_model: 'mock-small-upstream',
       provider: 'mock',
       route_tier: '',
-      cache_status: 'none',
+      cache_status: 'bypass',
       similarity: null,
       usage_estimated: false,
       cost_saved_usd: 0,
@@ -425,7 +427,7 @@ describe('admin: limits, budgets, prices, spend', () => {
 
   it('GET /admin/tenants/:id/spend reports this month per tenant and key', async () => {
     await price('mock-small-upstream', 1000, 1000);
-    await gw.store.setTenantBudget(gw.tenantId, 50);
+    await gw.store.updateTenantSettings(gw.tenantId, { monthlyBudgetUsd: 50 });
     await gw.cache.invalidateTenant(gw.tenantId);
     await chat({ model: 'mock-small', messages: hi });
     const [event] = await settled();

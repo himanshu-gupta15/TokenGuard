@@ -15,8 +15,13 @@ export interface Tenant {
   status: TenantStatus;
   /** USD per UTC calendar month; null = no limit. */
   monthlyBudgetUsd: number | null;
+  /** Semantic cache hit threshold; null = CACHE_SIMILARITY_THRESHOLD. */
+  cacheSimilarityThreshold: number | null;
   createdAt: Date;
 }
+
+/** Tenant settings an admin can change (null = gateway default). */
+export type TenantSettings = Pick<Tenant, 'monthlyBudgetUsd' | 'cacheSimilarityThreshold'>;
 
 export interface ApiKeyRecord {
   id: string;
@@ -39,6 +44,7 @@ export interface ApiKeyRecord {
 export interface KeyWithTenant extends ApiKeyRecord {
   tenantStatus: TenantStatus;
   tenantBudgetUsd: number | null;
+  tenantCacheThreshold: number | null;
 }
 
 export interface KeyLimits {
@@ -107,7 +113,8 @@ export interface Store {
   /** Oldest tenant with exactly this name (names are not unique), or null. */
   findTenantByName(name: string): Promise<Tenant | null>;
   setTenantStatus(id: string, status: TenantStatus): Promise<Tenant | null>;
-  setTenantBudget(id: string, monthlyBudgetUsd: number | null): Promise<Tenant | null>;
+  /** Updates only the given settings. Returns null if the tenant does not exist. */
+  updateTenantSettings(id: string, patch: Partial<TenantSettings>): Promise<Tenant | null>;
 
   createApiKey(key: NewApiKey): Promise<ApiKeyRecord>;
   listApiKeys(tenantId: string): Promise<ApiKeyRecord[]>;

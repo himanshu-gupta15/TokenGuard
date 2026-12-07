@@ -18,15 +18,17 @@ enum TenantStatus {
 }
 
 model Tenant {
-  id               String               @id @default(uuid())
-  name             String
-  status           TenantStatus         @default(ACTIVE)
+  id                       String               @id @default(uuid())
+  name                     String
+  status                   TenantStatus         @default(ACTIVE)
   /// Monthly spend limit in USD (UTC calendar month). NULL = no limit.
-  monthlyBudgetUsd Decimal?             @db.Decimal(14, 6)
-  createdAt        DateTime             @default(now())
-  updatedAt        DateTime             @updatedAt
-  apiKeys          ApiKey[]
-  credentials      ProviderCredential[]
+  monthlyBudgetUsd         Decimal?             @db.Decimal(14, 6)
+  /// Semantic cache hit threshold (cosine similarity, 0-1). NULL = CACHE_SIMILARITY_THRESHOLD.
+  cacheSimilarityThreshold Float?
+  createdAt                DateTime             @default(now())
+  updatedAt                DateTime             @updatedAt
+  apiKeys                  ApiKey[]
+  credentials              ProviderCredential[]
 }
 
 model ApiKey {

@@ -191,10 +191,24 @@ export function createMockProvider(): MockProvider {
       return;
     }
     const dims = Number.isInteger(req.body?.dimensions) ? (req.body.dimensions as number) : 64;
+    // Model names choose failures: "...-error" answers 500, "...-hang" never answers.
+    const embedModel = typeof req.body?.model === 'string' ? req.body.model : '';
+    if (embedModel.endsWith('-error')) {
+      res.status(500).json(errorBody(500));
+      return;
+    }
+    if (embedModel.endsWith('-hang')) return;
+    // encoding_format: base64 (the OpenAI SDK default) = little-endian float32, base64-encoded.
+    const encode = (values: number[]) => {
+      if (req.body?.encoding_format !== 'base64') return values;
+      const buf = Buffer.alloc(values.length * 4);
+      values.forEach((v, i) => buf.writeFloatLE(v, i * 4));
+      return buf.toString('base64');
+    };
     res.json({
       object: 'list',
       model: req.body?.model ?? 'mock-embed',
-      data: (inputs as string[]).map((text, index) => ({ object: 'embedding', index, embedding: embed(text, dims) })),
+      data: (inputs as string[]).map((text, index) => ({ object: 'embedding', index, embedding: encode(embed(text, dims)) })),
       usage: {
         prompt_tokens: (inputs as string[]).reduce((n, t) => n + roughTokens(t), 0),
         total_tokens: (inputs as string[]).reduce((n, t) => n + roughTokens(t), 0),
@@ -335,6 +349,25 @@ export function createMockProvider(): MockProvider {
     const [model, action] = (req.params.target ?? '').split(':');
     const geminiError = (status: number, message: string) =>
       res.status(status).json({ error: { code: status, message, status: status === 429 ? 'RESOURCE_EXHAUSTED' : 'ERROR' } });
+    if (action === 'embedContent' && model) {
+      if (!req.headers['x-goog-api-key']) return geminiError(403, 'API key missing');
+      const parts: unknown = req.body?.content?.parts;
+      const text = Array.isArray(parts) ? parts.map((p: { text?: unknown }) => (typeof p.text === 'string' ? p.text : '')).join(' ') : '';
+      return res.json({ embedding: { values: embed(text, 64) } });
+    }
+    if (action === 'batchEmbedContents' && model) {
+      if (!req.headers['x-goog-api-key']) return geminiError(403, 'API key missing');
+      const requests: unknown = req.body?.requests;
+      if (!Array.isArray(requests) || requests.length === 0) return geminiError(400, 'requests is required');
+      const failure = /-error-(\d{3})$/.exec(model);
+      if (failure?.[1]) return geminiError(Number(failure[1]), `Mock Gemini error ${failure[1]}`);
+      return res.json({
+        embeddings: requests.map((r: { content?: { parts?: { text?: unknown }[] }; outputDimensionality?: unknown }) => {
+          const text = (r.content?.parts ?? []).map((p) => (typeof p.text === 'string' ? p.text : '')).join(' ');
+          return { values: embed(text, typeof r.outputDimensionality === 'number' ? r.outputDimensionality : 64) };
+        }),
+      });
+    }
     const streaming = action === 'streamGenerateContent';
     if ((action !== 'generateContent' && !streaming) || !model) return geminiError(404, 'Unknown method');
     if (!req.headers['x-goog-api-key']) return geminiError(403, 'API key missing');

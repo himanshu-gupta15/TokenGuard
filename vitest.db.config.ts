@@ -1,6 +1,6 @@
 import { defineConfig } from 'vitest/config';
 
-/** Tests against real Postgres and Redis. Needs TEST_DATABASE_URL and TEST_REDIS_URL. */
+/** Tests against real Postgres, Redis, ClickHouse and Qdrant. Needs TEST_DATABASE_URL, TEST_REDIS_URL, TEST_CLICKHOUSE_URL and TEST_QDRANT_URL. */
 export default defineConfig({
   test: {
     include: ['tests/db/**/*.test.ts'],

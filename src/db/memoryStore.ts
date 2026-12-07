@@ -13,6 +13,7 @@ import {
   type ProviderCredentialRecord,
   type Store,
   type Tenant,
+  type TenantSettings,
   type TenantStatus,
 } from './store.js';
 
@@ -37,7 +38,7 @@ export class MemoryStore implements Store {
 
   async createTenant(name: string): Promise<Tenant> {
     this.check();
-    const tenant: Tenant = { id: randomUUID(), name, status: 'active', monthlyBudgetUsd: null, createdAt: new Date() };
+    const tenant: Tenant = { id: randomUUID(), name, status: 'active', monthlyBudgetUsd: null, cacheSimilarityThreshold: null, createdAt: new Date() };
     this.tenants.set(tenant.id, tenant);
     return { ...tenant };
   }
@@ -62,11 +63,12 @@ export class MemoryStore implements Store {
     return { ...t };
   }
 
-  async setTenantBudget(id: string, monthlyBudgetUsd: number | null): Promise<Tenant | null> {
+  async updateTenantSettings(id: string, patch: Partial<TenantSettings>): Promise<Tenant | null> {
     this.check();
     const t = this.tenants.get(id);
     if (!t) return null;
-    t.monthlyBudgetUsd = monthlyBudgetUsd;
+    if (patch.monthlyBudgetUsd !== undefined) t.monthlyBudgetUsd = patch.monthlyBudgetUsd;
+    if (patch.cacheSimilarityThreshold !== undefined) t.cacheSimilarityThreshold = patch.cacheSimilarityThreshold;
     return { ...t };
   }
 
@@ -106,7 +108,9 @@ export class MemoryStore implements Store {
     const k = [...this.keys.values()].find((key) => key.keyHash === keyHash);
     if (!k) return null;
     const tenant = this.tenants.get(k.tenantId);
-    return { ...k, tenantStatus: tenant?.status ?? 'disabled', tenantBudgetUsd: tenant?.monthlyBudgetUsd ?? null };
+    return { ...k, tenantStatus: tenant?.status ?? 'disabled', tenantBudgetUsd: tenant?.monthlyBudgetUsd ?? null,
+      tenantCacheThreshold: tenant?.cacheSimilarityThreshold ?? null,
+    };
   }
 
   async updateApiKeyLimits(id: string, patch: Partial<KeyLimits>): Promise<ApiKeyRecord | null> {

@@ -17,6 +17,7 @@ import {
   type ProviderName,
   type Store,
   type Tenant,
+  type TenantSettings,
   type TenantStatus,
 } from './store.js';
 
@@ -28,6 +29,7 @@ const toTenant = (row: TenantRow): Tenant => ({
   name: row.name,
   status: row.status === 'ACTIVE' ? 'active' : 'disabled',
   monthlyBudgetUsd: toNumber(row.monthlyBudgetUsd),
+  cacheSimilarityThreshold: row.cacheSimilarityThreshold,
   createdAt: row.createdAt,
 });
 
@@ -113,10 +115,10 @@ export class PrismaStore implements Store {
     }
   }
 
-  async setTenantBudget(id: string, monthlyBudgetUsd: number | null): Promise<Tenant | null> {
+  async updateTenantSettings(id: string, patch: Partial<TenantSettings>): Promise<Tenant | null> {
     if (!isUuid(id)) return null;
     try {
-      return toTenant(await this.prisma.tenant.update({ where: { id }, data: { monthlyBudgetUsd } }));
+      return toTenant(await this.prisma.tenant.update({ where: { id }, data: patch }));
     } catch (err) {
       if (isKnownError(err, 'P2025')) return null;
       throw err;
@@ -150,13 +152,14 @@ export class PrismaStore implements Store {
   async findKeyByHash(keyHash: string): Promise<KeyWithTenant | null> {
     const row = await this.prisma.apiKey.findUnique({
       where: { keyHash },
-      include: { tenant: { select: { status: true, monthlyBudgetUsd: true } } },
+      include: { tenant: { select: { status: true, monthlyBudgetUsd: true, cacheSimilarityThreshold: true } } },
     });
     if (!row) return null;
     return {
       ...toKey(row),
       tenantStatus: row.tenant.status === 'ACTIVE' ? 'active' : 'disabled',
       tenantBudgetUsd: toNumber(row.tenant.monthlyBudgetUsd),
+      tenantCacheThreshold: row.tenant.cacheSimilarityThreshold,
     };
   }
 

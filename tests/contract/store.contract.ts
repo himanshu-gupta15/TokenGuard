@@ -47,8 +47,10 @@ export function defineStoreContract(name: string, setup: () => Promise<Store>) {
     it('sets tenant budgets and key limits (only the fields given), and returns them with the key', async () => {
       const t = await store.createTenant('acme');
       expect(t.monthlyBudgetUsd).toBeNull();
-      expect(await store.setTenantBudget(t.id, 99.123456)).toMatchObject({ monthlyBudgetUsd: 99.123456 });
-      expect(await store.setTenantBudget('00000000-0000-4000-8000-000000000000', 1)).toBeNull();
+      expect(await store.updateTenantSettings(t.id, { monthlyBudgetUsd: 99.123456 })).toMatchObject({ monthlyBudgetUsd: 99.123456, cacheSimilarityThreshold: null });
+      // Only the given fields change.
+      expect(await store.updateTenantSettings(t.id, { cacheSimilarityThreshold: 0.9 })).toMatchObject({ monthlyBudgetUsd: 99.123456, cacheSimilarityThreshold: 0.9 });
+      expect(await store.updateTenantSettings('00000000-0000-4000-8000-000000000000', { monthlyBudgetUsd: 1 })).toBeNull();
       const key = generateApiKey();
       const created = await store.createApiKey({ tenantId: t.id, name: 'k', prefix: key.prefix, keyHash: key.hash, allowedModels: [], expiresAt: null, rpmLimit: 5 });
       expect(created).toMatchObject({ rpmLimit: 5, tpmLimit: null, monthlyBudgetUsd: null });
@@ -59,7 +61,7 @@ export function defineStoreContract(name: string, setup: () => Promise<Store>) {
       });
       expect(await store.updateApiKeyLimits(created.id, { rpmLimit: null })).toMatchObject({ rpmLimit: null, tpmLimit: 1000 });
       expect(await store.updateApiKeyLimits('00000000-0000-4000-8000-000000000000', { rpmLimit: 1 })).toBeNull();
-      expect(await store.findKeyByHash(key.hash)).toMatchObject({ tpmLimit: 1000, monthlyBudgetUsd: 2.5, tenantBudgetUsd: 99.123456 });
+      expect(await store.findKeyByHash(key.hash)).toMatchObject({ tpmLimit: 1000, monthlyBudgetUsd: 2.5, tenantBudgetUsd: 99.123456, tenantCacheThreshold: 0.9 });
     });
 
     it('appends model prices, rejects a duplicate effective date, and lists them in order', async () => {

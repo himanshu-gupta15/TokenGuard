@@ -25,6 +25,9 @@ import { countTextTokens } from '../accounting/tokens.js';
 import type { UsageBuffer } from '../accounting/usageBuffer.js';
 import type { UsageStatus } from '../accounting/usageEvent.js';
 import type { AuthContext, Authenticator } from '../auth/authenticator.js';
+import type { CacheLookup, CacheService } from '../cache/cacheService.js';
+import type { CacheEntry } from '../cache/exactCache.js';
+import { chunksFromCache, completionFromCache } from '../cache/replay.js';
 import type { ModelRoute } from '../db/store.js';
 import { ApiError } from '../errors.js';
 import { asyncHandler } from '../middleware/asyncHandler.js';
@@ -63,6 +66,7 @@ export interface ChatDeps {
   /** Lets graceful shutdown end open streams with a final error event. */
   streams?: StreamRegistry;
   accounting: ChatAccounting;
+  cache: CacheService;
 }
 
 export interface ChatAccounting {
@@ -99,6 +103,9 @@ class Outcome {
   completionText = '';
   ttftMs: number | null = null;
   ticket: Ticket | null = null;
+  cache: CacheLookup | null = null;
+  /** What the provider answered, kept only to decide whether (and what) to cache. */
+  answer = { content: '', finishReason: null as string | null, model: '', choices: 0, toolCalls: false };
   /** Time spent waiting on providers and on the client; the rest is gateway overhead. */
   private externalMs = 0;
   private done = false;
@@ -141,6 +148,26 @@ class Outcome {
     }
   }
 
+  /**
+   * The answer as a cache entry, or null if it must not be cached: errors, empty answers,
+   * finish_reason other than stop, several choices or tool calls.
+   */
+  cacheEntry(): CacheEntry | null {
+    const a = this.answer;
+    if (!this.provider || !this.upstreamModel || a.finishReason !== 'stop' || a.choices !== 1 || a.toolCalls || a.content.trim() === '') return null;
+    const promptTokens = this.usage?.prompt_tokens ?? this.promptEstimate;
+    const completionTokens = this.usage?.completion_tokens ?? countTextTokens(a.content);
+    return {
+      content: a.content,
+      model: a.model || this.upstreamModel,
+      provider: this.provider,
+      upstreamModel: this.upstreamModel,
+      promptTokens,
+      completionTokens,
+      createdAt: Date.now(),
+    };
+  }
+
   async finish(status: UsageStatus, errorCode: string | null = null): Promise<void> {
     if (this.done) return;
     this.done = true;
@@ -153,18 +180,25 @@ class Outcome {
 
   private async record(status: UsageStatus, errorCode: string | null): Promise<void> {
     const latencyMs = Date.now() - this.started;
+    const hit = this.cache?.entry;
     // Provider-reported usage when we have it; otherwise a tokenizer estimate of only the tokens
     // actually generated (a cancelled stream bills only what was produced; a request that
     // produced nothing bills nothing).
-    const generated = status === 'ok' || this.completionText.length > 0;
+    const generated = !hit && (status === 'ok' || this.completionText.length > 0);
     const promptTokens = this.usage?.prompt_tokens ?? (generated ? this.promptEstimate : 0);
     const completionTokens = this.usage?.completion_tokens ?? countTextTokens(this.completionText);
     const tokens = promptTokens + completionTokens;
     const estimated = this.usage === null && tokens > 0;
 
     let cost = 0;
+    let saved = 0;
     let priceMissing = false;
-    if (this.provider && this.upstreamModel && tokens > 0) {
+    if (hit) {
+      // A cache hit bills nothing; what the same answer would have cost today is the saving.
+      const quote = await this.accounting.prices.quote(hit.provider, hit.upstreamModel, new Date(this.started));
+      saved = costMicros(quote, hit.promptTokens, hit.completionTokens);
+      priceMissing = quote.missing;
+    } else if (this.provider && this.upstreamModel && tokens > 0) {
       const quote = await this.accounting.prices.quote(this.provider, this.upstreamModel, new Date(this.started));
       cost = costMicros(quote, promptTokens, completionTokens);
       priceMissing = quote.missing;
@@ -185,6 +219,8 @@ class Outcome {
         completionTokens,
         usageEstimated: estimated,
         costUsd: microsToUsd(cost),
+        costSavedUsd: microsToUsd(saved),
+        cache: this.cache?.status ?? null,
         priceMissing,
         ttftMs: this.ttftMs,
         latencyMs,
@@ -201,16 +237,16 @@ class Outcome {
       key_id: this.auth.keyId,
       key_prefix: this.auth.keyPrefix,
       requested_model: this.modelId,
-      final_model: this.upstreamModel ?? '',
-      provider: this.provider ?? '',
+      final_model: hit ? hit.upstreamModel : (this.upstreamModel ?? ''),
+      provider: hit ? 'cache' : (this.provider ?? ''),
       route_tier: '',
-      cache_status: 'none',
-      similarity: null,
+      cache_status: this.cache?.status ?? 'none',
+      similarity: this.cache?.similarity ?? null,
       prompt_tokens: promptTokens,
       completion_tokens: completionTokens,
       usage_estimated: estimated,
       cost_usd: microsToUsd(cost),
-      cost_saved_usd: 0,
+      cost_saved_usd: microsToUsd(saved),
       price_missing: priceMissing,
       latency_ms: latencyMs,
       ttft_ms: this.ttftMs,
@@ -239,7 +275,7 @@ async function worstCaseCost(prices: PriceBook, candidates: { route: ModelRoute 
 /** Output tokens the request may produce: max output per choice times n (0 if unbounded). */
 const requestedOutput = (needs: RequestNeeds, request: ChatRequest): number => (needs.maxOutputTokens ?? 0) * (request.n ?? 1);
 
-function resultHeaders(run: FallbackSuccess<unknown>, droppedParams: string[]): Record<string, string> {
+export function resultHeaders(run: FallbackSuccess<unknown>, droppedParams: string[]): Record<string, string> {
   const headers: Record<string, string> = {
     'x-tokenguard-provider': run.target.provider,
     'x-tokenguard-model': run.target.upstreamModel,
@@ -248,6 +284,19 @@ function resultHeaders(run: FallbackSuccess<unknown>, droppedParams: string[]): 
   };
   if (droppedParams.length > 0) headers['x-tokenguard-dropped-params'] = droppedParams.join(',');
   return headers;
+}
+
+/** Collects what the cache needs to know about a streamed answer. */
+function noteAnswer(outcome: Outcome, chunk: ChatChunk): void {
+  const answer = outcome.answer;
+  if (typeof chunk.model === 'string' && !answer.model) answer.model = chunk.model;
+  for (const choice of chunk.choices) {
+    const index = choice.index ?? 0;
+    answer.choices = Math.max(answer.choices, index + 1);
+    if (index === 0 && typeof choice.delta?.content === 'string') answer.content += choice.delta.content;
+    if ((choice.delta?.tool_calls?.length ?? 0) > 0) answer.toolCalls = true;
+    if (index === 0 && choice.finish_reason) answer.finishReason = choice.finish_reason;
+  }
 }
 
 /** Waits for the next chunk; aborts the upstream call if it takes longer than `ms`. */
@@ -346,8 +395,29 @@ export function chatRouter(deps: ChatDeps): Router {
         }
         res.set(outcome.ticket.headers);
 
-        if (request.stream === true) await streamCompletion(req, res, request, run, outcome, clientGone.signal, shutdown);
-        else await completion(res, request, run, outcome);
+        // Cache: after admission (a hit still counts as a request, but costs 0 tokens and $0).
+        const lookup = await deps.cache.lookup({
+          tenantId: auth.tenantId,
+          threshold: auth.tenantCacheThreshold,
+          modelId: model.id,
+          request,
+          headers: req.headers,
+          signal,
+        });
+        outcome.cache = lookup;
+        res.setHeader('x-tokenguard-cache', lookup.status);
+        if (lookup.similarity !== undefined) res.setHeader('x-tokenguard-cache-similarity', lookup.similarity.toFixed(4));
+        if (lookup.entry) {
+          await serveFromCache(res, request, lookup.entry, outcome);
+          return;
+        }
+        try {
+          if (request.stream === true) await streamCompletion(req, res, request, run, outcome, clientGone.signal, shutdown);
+          else await completion(res, request, run, outcome);
+        } finally {
+          // Store a cacheable answer and release the single-flight lock, after the response.
+          void deps.cache.complete(lookup, outcome.finished ? outcome.cacheEntry() : null);
+        }
       } finally {
         deadline.clear();
         // Unexpected errors still settle the reservation and record the request.
@@ -355,6 +425,34 @@ export function chatRouter(deps: ChatDeps): Router {
       }
     }),
   );
+
+  /** Answers from the cache: JSON, or the cached answer replayed as SSE chunks. */
+  async function serveFromCache(res: Response, request: ChatRequest, entry: CacheEntry, outcome: Outcome): Promise<void> {
+    const headers = {
+      'x-tokenguard-provider': 'cache',
+      'x-tokenguard-model': entry.upstreamModel,
+      'x-tokenguard-retries': '0',
+      'x-tokenguard-fallback': 'false',
+    };
+    if (request.stream !== true) {
+      res.set(headers).json(completionFromCache(entry));
+      await outcome.finish('ok');
+      return;
+    }
+    const writer = new SseWriter(res, timeouts.heartbeatMs);
+    writer.commit(headers);
+    outcome.firstToken();
+    for (const chunk of chunksFromCache(entry, request.stream_options?.include_usage === true)) {
+      if (writer.closed) break;
+      await outcome.external(writer.data(chunk));
+    }
+    if (writer.closed) {
+      await outcome.finish('client_cancelled', 'client_cancelled');
+      return;
+    }
+    await outcome.external(writer.done());
+    await outcome.finish('ok');
+  }
 
   type Runner = <T>(attempt: (target: ProviderTarget, signal: AbortSignal) => Promise<T>) => Promise<FallbackSuccess<T>>;
 
@@ -379,6 +477,13 @@ export function chatRouter(deps: ChatDeps): Router {
 
     const { body, droppedParams } = result.value;
     outcome.fromRun(result, result.target, result.position);
+    outcome.answer = {
+      content: body.choices[0]?.message.content ?? '',
+      finishReason: body.choices[0]?.finish_reason ?? null,
+      model: body.model,
+      choices: body.choices.length,
+      toolCalls: body.choices.some((c) => (c.message.tool_calls?.length ?? 0) > 0),
+    };
     if (body.usage) outcome.usage = body.usage;
     else outcome.completionText = body.choices.map((c) => c.message.content ?? '').join('');
     if (droppedParams.length > 0) res.req.log.info({ provider: result.target.provider, droppedParams }, 'params dropped for provider');
@@ -485,6 +590,7 @@ export function chatRouter(deps: ChatDeps): Router {
       for (;;) {
         if (chunk.usage) outcome.usage = chunk.usage;
         outcome.completionText += chunkText(chunk);
+        noteAnswer(outcome, chunk);
         let out: ChatChunk | null = chunk;
         if (!wantsUsage && chunk.usage !== undefined) {
           // We asked the provider for usage; the client did not.

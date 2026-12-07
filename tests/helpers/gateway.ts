@@ -8,7 +8,7 @@ import { credentialContext } from '../../src/crypto/secretBox.js';
 import { MemoryStore } from '../../src/db/memoryStore.js';
 import type { UsageEvent } from '../../src/accounting/usageEvent.js';
 import type { ModelInput, ModelRoute, ProviderName } from '../../src/db/store.js';
-import { createGateway, memoryAccounting, type AccountingBackends, type Gateway } from '../../src/gateway.js';
+import { createGateway, memoryAccounting, memoryCache, type AccountingBackends, type CacheBackends, type Gateway } from '../../src/gateway.js';
 import { createLifecycle, type Lifecycle } from '../../src/lifecycle.js';
 import { captureLogger, TEST_ENV, testConfig, upCheck } from './app.js';
 
@@ -46,6 +46,10 @@ export const TEST_MODELS: ModelInput[] = [
   base('gemini-mock-error-400', 'gemini', 'gemini-mock-error-400'),
   base('gemini-mock-midstream-fail', 'gemini', 'gemini-mock-midstream-fail'),
   base('gpt-unconfigured', 'openai', 'gpt-4o-mini'), // no OpenAI credential is seeded
+  // Embeddings (/v1/embeddings).
+  base('mock-embed', 'mock', 'mock-embed-upstream'),
+  base('gemini-embed', 'gemini', 'text-embedding-004'),
+  { id: 'embed-chain', enabled: true, routes: [route('mock', 'mock-embed-error'), route('mock', 'mock-embed-upstream')] },
   // Fallback chains.
   { id: 'chain', enabled: true, routes: [route('mock', 'mock-a'), route('mock', 'mock-b')] },
   { id: 'chain-to-gemini', enabled: true, routes: [route('mock', 'mock-a'), route('gemini', 'gemini-mock')] },
@@ -88,6 +92,7 @@ export interface TestGateway {
   }) => Promise<{ plaintext: string; id: string }>;
   lines: () => string[];
   accounting: AccountingBackends;
+  cacheBackends: CacheBackends;
   /**
    * Waits until the memory usage store has at least `atLeast` events (usage is recorded just
    * after the response is sent), then returns them all.
@@ -104,6 +109,7 @@ export interface BuildOptions {
   random?: () => number;
   /** Defaults to in-memory backends. */
   accounting?: AccountingBackends;
+  cache?: CacheBackends;
 }
 
 export async function buildGateway(options: BuildOptions = {}): Promise<TestGateway> {
@@ -120,7 +126,14 @@ export async function buildGateway(options: BuildOptions = {}): Promise<TestGate
   const lifecycle = createLifecycle();
   const memory = memoryAccounting(options.now);
   const accounting = options.accounting ?? memory;
-  const gateway = createGateway(config, store, cache, logger, { now: options.now, random: options.random ?? (() => 0), streams: lifecycle, accounting });
+  const cacheBackends = options.cache ?? memoryCache(options.now);
+  const gateway = createGateway(config, store, cache, logger, {
+    now: options.now,
+    random: options.random ?? (() => 0),
+    streams: lifecycle,
+    accounting,
+    cache: cacheBackends,
+  });
   const app = createApp({ config, logger, checks: [upCheck('redis')], drain: lifecycle, routes: gateway.routes });
 
   for (const model of TEST_MODELS) await store.upsertModel(model);
@@ -158,7 +171,7 @@ export async function buildGateway(options: BuildOptions = {}): Promise<TestGate
     );
     return memory.usageStore.events;
   };
-  return { app, lifecycle, gateway, store, cache, tenantId: tenant.id, apiKey: plaintext, newKey, lines, sealCredential, accounting, usageEvents };
+  return { app, lifecycle, gateway, store, cache, tenantId: tenant.id, apiKey: plaintext, newKey, lines, sealCredential, accounting, cacheBackends, usageEvents };
 }
 
 /** Starts an app on a random local port (for clients that need a real URL, like the OpenAI SDK). */
