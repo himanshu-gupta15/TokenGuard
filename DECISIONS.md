@@ -159,3 +159,19 @@ Choices not fixed by the spec, each with a one-line reason. Newest at the bottom
 - **Usage events carry `pii_counts`** (occurrences by lower-case type, e.g. `{"email": 2}`), and the request log line carries the same counts. Never values or the mapping.
 - **`DEBUG_LOG_PROMPTS=true`** (previously unused) now logs the redacted messages at debug level; it never logs the original text.
 - **The PII eval set (`bench/pii-eval.json`) is generated test data** (valid checksums, not real people) and was written together with the detectors, including known-hard cases kept as misses so the recall figure is honest. A unit test keeps overall precision ≥ 98% and recall ≥ 95%.
+
+## Phase 6 – Cost-aware routing
+
+- **Tiers live in env config** (`ROUTING_CHEAP_MODELS`, `ROUTING_STANDARD_MODELS`, `ROUTING_STRONG_MODELS`: model ids, comma-separated, tried in order), as the spec says ("mapped to models in config"). Each tier model keeps its own route chain from `/admin/models`. All empty (the code default) = `auto` answers 400 `auto_routing_not_configured`; `.env.example` sets llama-3.1-8b / gpt-4o-mini / gpt-4o.
+- **The classifier reads the PII-redacted request** (routing happens after redaction), and logs only numbers and keyword names.
+- **Scores, not rules**: prompt > 400 / > 1500 tokens +1 / +2; ≥ 4 user turns +1; code +2 (+1 with debug/optimize words); math +2; reasoning words 2 + one per distinct word (max 4); task words +1 each (max 2); `max_tokens` ≥ 800 / ≥ 2000 +1 / +2; tools or JSON mode +1; a simple-task cue −2, only for prompts of ≤ 25 words with no code, math, reasoning or task words. ≤ 0 cheap, 1–2 standard, ≥ 3 strong. One reasoning word is enough for strong: "prove", "derive" and "analyze" prompts were the most under-routed in the first version.
+- **One fallback chain across tiers**: chosen tier, then upward, then downward. Running it through the existing fallback runner gives circuit-breaker skips, retries and failover between tiers for free, and "never fail while another tier works" holds for any failure, not only open circuits. Downward tiers come last: a weaker answer beats an error.
+- **Capability and context checks remove routes before any call**; a tier left with none is reported in the reason (`moved to standard (cheap: context window)`).
+- **Headers**: `x-tokenguard-route-tier` is the tier that actually answered; the reason adds `served by <tier>: <planned> unavailable` when the chain moved on at run time. The planned headers are set before the call, so errors and cache hits carry them too. ASCII only, at most 300 characters.
+- **Allow-lists**: a restricted key needs `auto` in its list, and is routed only to tier models also in its list (a key cannot reach a model through `auto` that it could not name directly).
+- **Cache**: auto requests are cached under the model id `auto`; the same prompt always gets the same tier decision, so they share entries.
+- **Budget reservation covers the most expensive candidate** (usually the strong tier), as for any fallback chain.
+- **`/v1/models` lists `auto`** first when routing is configured and the key may use it.
+- **Eval**: `bench/routing-eval.json` (125 prompts, labels written before tuning) was used to tune; `bench/routing-heldout.json` (45 prompts) was written afterwards and never used for tuning. Both are by the same author as the classifier, so the README presents the numbers as upper bounds. Cost uses the seed reference prices of the default tier models and assumed answer lengths per labeled tier (80 / 400 / 1000 tokens). A unit test keeps tuning accuracy ≥ 90%, under-routing ≤ 5% and held-out accuracy ≥ 85%.
+- **`DECISIONS` Phase 1 note** (`model: "auto"` → 400 until Phase 6) is superseded: `auto` now routes, or answers 400 `auto_routing_not_configured`.
+

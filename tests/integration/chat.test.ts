@@ -97,8 +97,10 @@ describe('POST /v1/chat/completions (non-streaming)', () => {
     expect((await chat({ model: 'mock-small', messages: [{ role: 'user', content: 5 }] })).body.error.param).toBe('messages[0].content');
   });
 
-  it('model: auto is rejected until Phase 6', async () => {
-    expect((await chat({ model: 'auto', messages: hi })).body.error.code).toBe('auto_routing_not_available');
+  it('model: auto without routing tiers configured is a 400', async () => {
+    const res = await chat({ model: 'auto', messages: hi });
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('auto_routing_not_configured');
   });
 
   it('invalid JSON -> 400 in OpenAI format', async () => {

@@ -4,6 +4,7 @@ import type { ModelRecord } from '../db/store.js';
 import { asyncHandler } from '../middleware/asyncHandler.js';
 import { getAuth, requireApiKey } from '../middleware/auth.js';
 import type { ProviderRegistry } from '../providers/registry.js';
+import { AUTO_MODEL } from '../routing/autoRouter.js';
 import { isModelAllowed, modelErrors } from './chat.js';
 
 const toOpenAIModel = (m: ModelRecord) => ({
@@ -14,7 +15,10 @@ const toOpenAIModel = (m: ModelRecord) => ({
 });
 
 /** Lists only enabled models this key may use. */
-export function modelsRouter(deps: { authenticator: Authenticator; registry: ProviderRegistry }): Router {
+/** The virtual "auto" model (cost routing), listed when routing is configured. */
+const autoModel = { id: AUTO_MODEL, object: 'model' as const, created: 0, owned_by: 'tokenguard' };
+
+export function modelsRouter(deps: { authenticator: Authenticator; registry: ProviderRegistry; routingConfigured?: boolean }): Router {
   const router = Router();
   router.use('/v1/models', requireApiKey(deps.authenticator));
 
@@ -23,7 +27,8 @@ export function modelsRouter(deps: { authenticator: Authenticator; registry: Pro
     asyncHandler(async (req, res) => {
       const { allowedModels } = getAuth(req);
       const models = (await deps.registry.listModels()).filter((m) => isModelAllowed(allowedModels, m.id));
-      res.json({ object: 'list', data: models.map(toOpenAIModel) });
+      const auto = deps.routingConfigured && isModelAllowed(allowedModels, AUTO_MODEL) ? [autoModel] : [];
+      res.json({ object: 'list', data: [...auto, ...models.map(toOpenAIModel)] });
     }),
   );
 
@@ -35,6 +40,10 @@ export function modelsRouter(deps: { authenticator: Authenticator; registry: Pro
     asyncHandler(async (req, res) => {
       const { allowedModels } = getAuth(req);
       const id = (req.params as Record<string, string | undefined>)[0] ?? '';
+      if (id === AUTO_MODEL && deps.routingConfigured && isModelAllowed(allowedModels, AUTO_MODEL)) {
+        res.json(autoModel);
+        return;
+      }
       const model = await deps.registry.getModel(id);
       // A model the key cannot use looks the same as a missing one here.
       if (!model || !isModelAllowed(allowedModels, model.id)) throw modelErrors.notFound(id);

@@ -46,6 +46,10 @@ export const TEST_MODELS: ModelInput[] = [
   base('gemini-mock-error-400', 'gemini', 'gemini-mock-error-400'),
   base('gemini-mock-midstream-fail', 'gemini', 'gemini-mock-midstream-fail'),
   base('gpt-unconfigured', 'openai', 'gpt-4o-mini'), // no OpenAI credential is seeded
+  // Routing tiers (model: "auto"). Cheap is on Gemini so its circuit can open on its own.
+  { id: 'tier-cheap', enabled: true, routes: [route('gemini', 'gemini-mock', { ...NO_CAPS, contextWindow: 300, maxOutputTokens: 256 })] },
+  { id: 'tier-standard', enabled: true, routes: [route('mock', 'mock-standard-upstream', { supportsVision: false })] },
+  { id: 'tier-strong', enabled: true, routes: [route('mock', 'mock-strong-upstream', { contextWindow: 128_000 })] },
   // Embeddings (/v1/embeddings).
   base('mock-embed', 'mock', 'mock-embed-upstream'),
   base('gemini-embed', 'gemini', 'text-embedding-004'),

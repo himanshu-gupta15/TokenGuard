@@ -23,6 +23,8 @@ import { createAdapters, ProviderRegistry, type ProviderBaseUrls } from './provi
 import { CircuitBreaker } from './reliability/circuitBreaker.js';
 import { adminRouter } from './routes/admin.js';
 import { chatRouter } from './routes/chat.js';
+import { isRoutingConfigured } from './routing/autoRouter.js';
+import { HeuristicClassifier } from './routing/classifier.js';
 import { embeddingsRouter } from './routes/embeddings.js';
 import { modelsRouter } from './routes/models.js';
 
@@ -63,6 +65,9 @@ export type GatewayConfig = Pick<
   | 'USAGE_SPILL_MAX'
   | 'CACHE_ENABLED'
   | 'PII_ENABLED'
+  | 'ROUTING_CHEAP_MODELS'
+  | 'ROUTING_STANDARD_MODELS'
+  | 'ROUTING_STRONG_MODELS'
   | 'PII_DETECTORS'
   | 'DEBUG_LOG_PROMPTS'
   | 'CACHE_TTL_SECONDS'
@@ -212,6 +217,7 @@ export function createGateway(config: GatewayConfig, store: Store, keyCache: Key
     logger,
     now,
   );
+  const routingTiers = { cheap: config.ROUTING_CHEAP_MODELS, standard: config.ROUTING_STANDARD_MODELS, strong: config.ROUTING_STRONG_MODELS };
   const routes = [
     chatRouter({
       authenticator,
@@ -236,6 +242,7 @@ export function createGateway(config: GatewayConfig, store: Store, keyCache: Key
       accounting: { admission, prices, usage },
       cache,
       pii: { enabled: config.PII_ENABLED, detectors: config.PII_DETECTORS },
+      routing: { tiers: routingTiers, classifier: new HeuristicClassifier() },
       logPrompts: config.DEBUG_LOG_PROMPTS,
     }),
     embeddingsRouter({
@@ -254,7 +261,7 @@ export function createGateway(config: GatewayConfig, store: Store, keyCache: Key
       accounting: { admission, prices, usage },
       pii: { enabled: config.PII_ENABLED, detectors: config.PII_DETECTORS },
     }),
-    modelsRouter({ authenticator, registry }),
+    modelsRouter({ authenticator, registry, routingConfigured: isRoutingConfigured(routingTiers) }),
     adminRouter({
       adminToken: config.ADMIN_TOKEN,
       store,

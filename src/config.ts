@@ -34,6 +34,11 @@ const csv = z
 
 const positiveMs = (def: number) => z.coerce.number().int().positive().default(def);
 
+const modelList = z
+  .string()
+  .default('')
+  .transform((s) => [...new Set(s.split(',').map((m) => m.trim()).filter(Boolean))]);
+
 const READY_COMPONENTS = ['redis', 'postgres', 'qdrant', 'clickhouse'] as const;
 const price = z.coerce.number().min(0).max(1_000_000);
 
@@ -142,6 +147,14 @@ const envSchema = z.object({
   EMBEDDING_TIMEOUT_MS: positiveMs(2_000),
   QDRANT_COLLECTION: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, 'must be letters, digits, _ or -').default('tokenguard_cache'),
   QDRANT_TIMEOUT_MS: positiveMs(1_000),
+
+  /**
+   * Cost routing (model: "auto"): model ids per tier, comma-separated, tried in order. All
+   * empty = "auto" answers 400 auto_routing_not_configured.
+   */
+  ROUTING_CHEAP_MODELS: modelList,
+  ROUTING_STANDARD_MODELS: modelList,
+  ROUTING_STRONG_MODELS: modelList,
 
   /** PII redaction before requests leave the gateway (per tenant: PATCH /admin/tenants/:id). */
   PII_ENABLED: z.stringbool().default(true),

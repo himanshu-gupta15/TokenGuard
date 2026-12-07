@@ -2,7 +2,7 @@
 
 Open-source, OpenAI-compatible LLM gateway: point the official OpenAI SDK at TokenGuard by changing only `baseURL` and `apiKey`, and get caching, PII redaction, cost-aware routing, retries/fallbacks, rate limits and usage analytics.
 
-> **Status: Phase 5 (PII redaction).** `POST /v1/chat/completions` (streaming and non-streaming), `POST /v1/embeddings` and `GET /v1/models` work with the OpenAI SDK, against OpenAI, Groq, OpenRouter, Gemini and the mock provider, with retries, fallback chains, a circuit breaker, capability checks, per-key rate limits, monthly budgets, a pricing table, usage events in ClickHouse, an exact + semantic cache, and PII redaction with restoration. Cost-aware routing (`model: "auto"`) arrives in Phase 6.
+> **Status: Phase 6 (cost-aware routing).** `POST /v1/chat/completions` (streaming and non-streaming), `POST /v1/embeddings` and `GET /v1/models` work with the OpenAI SDK, against OpenAI, Groq, OpenRouter, Gemini and the mock provider, with retries, fallback chains, a circuit breaker, capability checks, per-key rate limits, monthly budgets, a pricing table, usage events in ClickHouse, an exact + semantic cache, PII redaction with restoration, and cost-aware routing (`model: "auto"`). The dashboard and benchmarks arrive in Phase 7.
 
 ## Quick start
 
@@ -153,6 +153,32 @@ Before a request leaves the gateway, personal data is replaced with placeholders
 
 Measured on the labeled set in `bench/pii-eval.json` (184 cases: 119 with PII, 59 tricky non-PII numbers such as order ids, timestamps and URLs, 6 plain sentences; `npm run bench:pii`): **precision 99.3%, recall 97.3%**. The set was written together with the detectors, so expect lower numbers on real traffic; the misses are listed under Known limitations.
 
+## Cost-aware routing (`model: "auto"`)
+
+Send `"model": "auto"` and TokenGuard picks the cheapest tier that should answer well:
+
+| Tier | Typical prompts | Default models (`.env.example`) |
+| --- | --- | --- |
+| `cheap` | lookups, translations, grammar fixes, classification, short rewrites | `ROUTING_CHEAP_MODELS=llama-3.1-8b` |
+| `standard` | emails, explanations, ordinary code, comparisons, plans | `ROUTING_STANDARD_MODELS=gpt-4o-mini` |
+| `strong` | proofs, step-by-step math, system design, debugging, deep analysis | `ROUTING_STRONG_MODELS=gpt-4o` |
+
+A heuristic classifier scores the prompt length, number of turns, code, math, reasoning words ("prove", "step by step", "analyze", ...), task words, simple-task cues and the requested output length (`max_tokens`). It sits behind a `RouteClassifier` interface, so a small ML model can replace it.
+
+- **Capabilities first**: a tier whose models cannot fit the prompt in their context window, or lack tools / vision / JSON mode, is skipped upward.
+- **Never fails while another tier works**: the chosen tier's routes come first, then the tiers above, then the tiers below, as one fallback chain. Circuit-open or failing providers move the request on.
+- **Visible**: `x-tokenguard-route-tier` (the tier that answered) and `x-tokenguard-route-reason` (e.g. `reasoning (prove, step by step)` or `simple task (translate); served by standard: cheap unavailable`), a `routing decision` log line (features as numbers and keyword names, never prompt text), and `route_tier` in usage events.
+- **Keys**: a key with an allow-list must include `auto` and the tier models it may be routed to.
+
+Measured with `npm run bench:routing` (reference prices: llama-3.1-8b $0.05/$0.08, gpt-4o-mini $0.15/$0.60, gpt-4o $2.50/$10 per million input/output tokens; assumed answer length 80 / 400 / 1000 tokens by labeled tier):
+
+| Set | Prompts | Accuracy | Under-routed | Est. cost saved vs. always gpt-4o |
+| --- | --- | --- | --- | --- |
+| tuning (`routing-eval.json`) | 125 | 97.6% | 1 | 30.0% |
+| held-out (`routing-heldout.json`) | 45 | 100% | 0 | 31.0% |
+
+Both sets were written by the same author as the classifier (the held-out set after tuning, never used for it), so they are cleaner than real traffic: treat these as upper bounds. Perfect routing on the same prompts would save 31.9%: most of the cost is in the prompts that really need the strong model.
+
 ## Embeddings
 
 `POST /v1/embeddings` works like OpenAI's (`input` as a string, up to 2048 strings, or token arrays; `encoding_format` float or base64; `dimensions`), through any model whose routes point at an embedding model, for example `{"id": "text-embedding-3-small", "routes": [{"provider": "openai", "upstream_model": "text-embedding-3-small", ...}]}`. It gets the same auth, fallbacks, rate limits, budgets and usage events as chat. Gemini embedding models are translated automatically (text input only).
@@ -210,6 +236,7 @@ Model ids containing `/` (OpenRouter style) work everywhere: `GET /v1/models/met
 | `npm run build` / `npm start` | Compile to `dist/` / run compiled server |
 | `npm test` | Unit + integration tests (vitest, no real providers or datastores needed) |
 | `npm run test:db` | Same contract tests against real Postgres, Redis, ClickHouse and Qdrant. Needs `TEST_DATABASE_URL` (name ending in `_test`), `TEST_REDIS_URL` (non-zero DB), `TEST_CLICKHOUSE_URL` (e.g. `http://tokenguard:tokenguard@localhost:8123/tokenguard_test`) and `TEST_QDRANT_URL` (e.g. `http://localhost:6333`; tests use their own `tokenguard_test_cache_*` collections) |
+| `npm run bench:routing` | Routing accuracy and estimated cost saved vs. always-strong on `bench/routing-eval.json` + `bench/routing-heldout.json`; writes `bench/results/routing-eval.json` |
 | `npm run bench:pii` | PII detection precision/recall on `bench/pii-eval.json`; writes `bench/results/pii-eval.json` |
 | `npm run db:migrate` / `npm run db:seed` | Apply migrations / create or update the dev tenant, key, models and reference prices (idempotent: re-running creates nothing twice, keeps the existing key and never overrides a price) |
 | `npm run lint` / `npm run typecheck` | ESLint / `tsc --noEmit` |
@@ -278,6 +305,9 @@ On SIGTERM/SIGINT: mark draining, stop accepting connections, let in-flight requ
 - **PII detection covers five Indian / common formats only**: Aadhaar, PAN, Indian mobile numbers, email and payment cards. Names, addresses, passport, voter-ID, bank account and non-Indian phone numbers are not detected. Known misses: lower-case PAN, obfuscated emails (`name at domain dot com`), Aadhaar with dot separators, cards with double spaces. Known false positive: a bare 10-digit number starting 6–9 with no context (`Meter reading 9431831618`) is treated as a phone number.
 - **Redaction can change answers.** The model sees `[[PII_PHONE_1]]` instead of the number, so questions about the value itself ("which circle is this number from?") cannot be answered.
 - **A redacted cache key is shared by everyone in a tenant.** "Write a welcome note for a@x.com" and "... for b@y.com" are the same cached request (each user gets their own value restored). This is intended, but it means a cached answer depends only on the redacted text.
+- **Routing is keyword-based.** The classifier sees surface features, not meaning: a hard question phrased simply ("why does my code hang?" without the code) can go to a cheaper tier, and an easy one full of trigger words ("explain step by step how to boil an egg") to a stronger one. Its eval numbers come from prompts written by the same author and will be lower on real traffic.
+- **Auto routing reserves budget at the strong tier's price**, because the fallback chain can end there. Keys close to their budget can be refused even when the cheap tier would have answered.
+- **Tiers on one provider credential share a circuit.** If standard and strong both use the same OpenAI key, failures on one open the circuit for both, and the request moves to the next provider in the chain.
 - **Token-array inputs to `/v1/embeddings` are not inspected** for PII (they cannot be read as text).
 - **A purge does not stop requests already in flight.** A request that started before `DELETE /admin/tenants/:id/cache` can store its answer just after the purge.
 - **Waiters on a slow answer give up after `CACHE_LOCK_WAIT_MS`.** If the first of many identical requests takes longer than that (a long generation), the others call the provider themselves.

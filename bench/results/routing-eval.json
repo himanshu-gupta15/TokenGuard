@@ -1,0 +1,207 @@
+{
+  "generatedAt": "2026-12-07T03:48:47.430Z",
+  "tierPrices": {
+    "cheap": {
+      "model": "llama-3.1-8b-instant",
+      "inputPerMTok": 0.05,
+      "outputPerMTok": 0.08
+    },
+    "standard": {
+      "model": "gpt-4o-mini",
+      "inputPerMTok": 0.15,
+      "outputPerMTok": 0.6
+    },
+    "strong": {
+      "model": "gpt-4o",
+      "inputPerMTok": 2.5,
+      "outputPerMTok": 10
+    }
+  },
+  "outputTokens": {
+    "cheap": 80,
+    "standard": 400,
+    "strong": 1000
+  },
+  "tuning": {
+    "cases": 125,
+    "accuracy": 0.976,
+    "byTier": {
+      "cheap": {
+        "cases": 42,
+        "correct": 42,
+        "accuracy": 1
+      },
+      "standard": {
+        "cases": 42,
+        "correct": 39,
+        "accuracy": 0.9285714285714286
+      },
+      "strong": {
+        "cases": 41,
+        "correct": 41,
+        "accuracy": 1
+      }
+    },
+    "confusion": {
+      "cheap": {
+        "cheap": 42,
+        "standard": 0,
+        "strong": 0
+      },
+      "standard": {
+        "cheap": 1,
+        "standard": 39,
+        "strong": 2
+      },
+      "strong": {
+        "cheap": 0,
+        "standard": 0,
+        "strong": 41
+      }
+    },
+    "underRouted": 1,
+    "overRouted": 2,
+    "cost": {
+      "routedUsd": 0.43597,
+      "alwaysStrongUsd": 0.623013,
+      "savedUsd": 0.187043,
+      "savedPct": 0.3002232698194099,
+      "perfectRoutingUsd": 0.42449
+    },
+    "mistakes": [
+      {
+        "id": "standard-17",
+        "expected": "standard",
+        "predicted": "cheap",
+        "reason": "simple task (lookup)"
+      },
+      {
+        "id": "standard-19",
+        "expected": "standard",
+        "predicted": "strong",
+        "reason": "math; task (explain)"
+      },
+      {
+        "id": "long-1",
+        "expected": "standard",
+        "predicted": "strong",
+        "reason": "long prompt (~1761 tokens); task (plan)"
+      }
+    ]
+  },
+  "heldout": {
+    "cases": 45,
+    "accuracy": 1,
+    "byTier": {
+      "cheap": {
+        "cases": 15,
+        "correct": 15,
+        "accuracy": 1
+      },
+      "standard": {
+        "cases": 15,
+        "correct": 15,
+        "accuracy": 1
+      },
+      "strong": {
+        "cases": 15,
+        "correct": 15,
+        "accuracy": 1
+      }
+    },
+    "confusion": {
+      "cheap": {
+        "cheap": 15,
+        "standard": 0,
+        "strong": 0
+      },
+      "standard": {
+        "cheap": 0,
+        "standard": 15,
+        "strong": 0
+      },
+      "strong": {
+        "cheap": 0,
+        "standard": 0,
+        "strong": 15
+      }
+    },
+    "underRouted": 0,
+    "overRouted": 0,
+    "cost": {
+      "routedUsd": 0.154987,
+      "alwaysStrongUsd": 0.22451,
+      "savedUsd": 0.069523,
+      "savedPct": 0.30966549374192687,
+      "perfectRoutingUsd": 0.154987
+    },
+    "mistakes": []
+  },
+  "combined": {
+    "cases": 170,
+    "accuracy": 0.9823529411764705,
+    "byTier": {
+      "cheap": {
+        "cases": 57,
+        "correct": 57,
+        "accuracy": 1
+      },
+      "standard": {
+        "cases": 57,
+        "correct": 54,
+        "accuracy": 0.9473684210526315
+      },
+      "strong": {
+        "cases": 56,
+        "correct": 56,
+        "accuracy": 1
+      }
+    },
+    "confusion": {
+      "cheap": {
+        "cheap": 57,
+        "standard": 0,
+        "strong": 0
+      },
+      "standard": {
+        "cheap": 1,
+        "standard": 54,
+        "strong": 2
+      },
+      "strong": {
+        "cheap": 0,
+        "standard": 0,
+        "strong": 56
+      }
+    },
+    "underRouted": 1,
+    "overRouted": 2,
+    "cost": {
+      "routedUsd": 0.590957,
+      "alwaysStrongUsd": 0.847523,
+      "savedUsd": 0.256566,
+      "savedPct": 0.3027245278299232,
+      "perfectRoutingUsd": 0.579477
+    },
+    "mistakes": [
+      {
+        "id": "standard-17",
+        "expected": "standard",
+        "predicted": "cheap",
+        "reason": "simple task (lookup)"
+      },
+      {
+        "id": "standard-19",
+        "expected": "standard",
+        "predicted": "strong",
+        "reason": "math; task (explain)"
+      },
+      {
+        "id": "long-1",
+        "expected": "standard",
+        "predicted": "strong",
+        "reason": "long prompt (~1761 tokens); task (plan)"
+      }
+    ]
+  }
+}

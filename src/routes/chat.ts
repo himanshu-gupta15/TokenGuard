@@ -44,6 +44,8 @@ import { ChunkRestorer } from '../pii/streamRestorer.js';
 import { FallbackError, runWithFallback, type FallbackSuccess, type RouteLog } from '../reliability/fallback.js';
 import type { RetryPolicy } from '../reliability/retry.js';
 import { GatewayTimeout, timeoutController } from '../reliability/timeouts.js';
+import { AUTO_MODEL, isRoutingConfigured, planAuto, routeHeaders, routingErrors, type AutoPlan, type TierModels } from '../routing/autoRouter.js';
+import type { RouteClassifier, Tier } from '../routing/classifier.js';
 import { checkRoute, noRouteCanServe, requestNeeds, type RequestNeeds } from '../routing/capabilities.js';
 import { SseWriter } from '../streaming/sseWriter.js';
 import { chunkText } from '../streaming/upstream.js';
@@ -72,6 +74,7 @@ export interface ChatDeps {
   accounting: ChatAccounting;
   cache: CacheService;
   pii: { enabled: boolean; detectors: readonly PiiType[] };
+  routing: { tiers: TierModels; classifier: RouteClassifier };
   /** DEBUG_LOG_PROMPTS: log the (redacted) messages at debug level. */
   logPrompts?: boolean;
 }
@@ -111,12 +114,27 @@ class Outcome {
   ttftMs: number | null = null;
   ticket: Ticket | null = null;
   cache: CacheLookup | null = null;
+  /** The `model: "auto"` plan, if any. */
+  plan: AutoPlan | null = null;
   /** This request's PII mapping (counts go to the usage event; the mapping never does). */
   pii: PiiSession | null = null;
   /** What the provider answered, kept only to decide whether (and what) to cache. */
   answer = { content: '', finishReason: null as string | null, model: '', choices: 0, toolCalls: false };
   /** Time spent waiting on providers and on the client; the rest is gateway overhead. */
   private externalMs = 0;
+  private position = 0;
+
+  /** The tier that served (or was planned), for auto requests. */
+  get routeTier(): Tier | null {
+    if (!this.plan) return null;
+    return this.provider ? (this.plan.candidates[this.position]?.tier ?? this.plan.plannedTier) : this.plan.plannedTier;
+  }
+
+  /** Route headers for the final result. */
+  routeHeaders(): Record<string, string> {
+    const tier = this.routeTier;
+    return this.plan && tier ? routeHeaders(this.plan, tier) : {};
+  }
   private done = false;
   private readonly started = Date.now();
 
@@ -140,6 +158,7 @@ class Outcome {
       this.provider = target.provider;
       this.upstreamModel = target.upstreamModel;
       this.fallback = (position ?? 0) > 0;
+      this.position = position ?? 0;
     }
   }
 
@@ -233,6 +252,7 @@ class Outcome {
         costUsd: microsToUsd(cost),
         costSavedUsd: microsToUsd(saved),
         cache: this.cache?.status ?? null,
+        routeTier: this.routeTier,
         piiCounts: this.pii?.counts ?? {},
         priceMissing,
         ttftMs: this.ttftMs,
@@ -252,7 +272,7 @@ class Outcome {
       requested_model: this.modelId,
       final_model: hit ? hit.upstreamModel : (this.upstreamModel ?? ''),
       provider: hit ? 'cache' : (this.provider ?? ''),
-      route_tier: '',
+      route_tier: this.routeTier ?? '',
       cache_status: this.cache?.status ?? 'none',
       similarity: this.cache?.similarity ?? null,
       prompt_tokens: promptTokens,
@@ -354,26 +374,55 @@ export function chatRouter(deps: ChatDeps): Router {
       const request = redactChatRequest(parsed, pii);
       if (deps.logPrompts) req.log.debug({ messages: request.messages }, 'chat request (PII-redacted)');
 
-      if (request.model === 'auto') {
-        throw new ApiError(400, "Cost routing (model: 'auto') is not available yet.", 'invalid_request_error', 'auto_routing_not_available', 'model');
-      }
-      const model = await deps.registry.getModel(request.model);
-      if (!model) throw modelErrors.notFound(request.model);
-      if (!isModelAllowed(auth.allowedModels, model.id)) throw modelErrors.notAllowed(model.id);
-
       // Capability and context checks happen before any provider is called.
       const needs = requestNeeds(request);
-      const checked = model.routes.map((route, position) => ({ route, position, rejection: checkRoute(route, needs) }));
-      const candidates = checked.filter((c) => c.rejection === null);
-      if (candidates.length === 0) {
-        throw noRouteCanServe(model.id, checked.flatMap((c) => (c.rejection ? [{ route: c.route, rejection: c.rejection }] : [])));
-      }
-      const skipped = checked.filter((c) => c.rejection !== null);
-      if (skipped.length > 0) {
+      let modelId: string;
+      let candidates: { route: ModelRoute; position: number }[];
+      /** Public model id of each candidate route (differs per route only for auto). */
+      const routeModel = new Map<ModelRoute, string>();
+      let plan: AutoPlan | null = null;
+
+      if (request.model === AUTO_MODEL) {
+        if (!isRoutingConfigured(deps.routing.tiers)) throw routingErrors.notConfigured();
+        if (!isModelAllowed(auth.allowedModels, AUTO_MODEL)) throw modelErrors.notAllowed(AUTO_MODEL);
+        const models = new Map((await deps.registry.listModels()).map((m) => [m.id, m]));
+        plan = planAuto({ request, needs, classifier: deps.routing.classifier, tiers: deps.routing.tiers, models, allowed: (id) => isModelAllowed(auth.allowedModels, id) });
+        modelId = AUTO_MODEL;
+        candidates = plan.candidates;
+        for (const c of plan.candidates) routeModel.set(c.route, c.modelId);
+        const { features } = plan.decision;
+        // Numbers and keyword names only: never prompt text.
         req.log.info(
-          { skipped: skipped.map((c) => ({ provider: c.route.provider, upstreamModel: c.route.upstreamModel, reason: c.rejection?.reason })) },
-          'routes skipped by capability checks',
+          {
+            tier: plan.decision.tier,
+            plannedTier: plan.plannedTier,
+            reason: plan.decision.reason,
+            score: plan.decision.score,
+            model: plan.candidates[0]?.modelId,
+            skippedTiers: plan.skipped,
+            features,
+          },
+          'routing decision',
         );
+        res.set(routeHeaders(plan, plan.plannedTier));
+      } else {
+        const model = await deps.registry.getModel(request.model);
+        if (!model) throw modelErrors.notFound(request.model);
+        if (!isModelAllowed(auth.allowedModels, model.id)) throw modelErrors.notAllowed(model.id);
+        modelId = model.id;
+        const checked = model.routes.map((route, position) => ({ route, position, rejection: checkRoute(route, needs) }));
+        candidates = checked.filter((c) => c.rejection === null);
+        if (candidates.length === 0) {
+          throw noRouteCanServe(model.id, checked.flatMap((c) => (c.rejection ? [{ route: c.route, rejection: c.rejection }] : [])));
+        }
+        for (const c of candidates) routeModel.set(c.route, model.id);
+        const skipped = checked.filter((c) => c.rejection !== null);
+        if (skipped.length > 0) {
+          req.log.info(
+            { skipped: skipped.map((c) => ({ provider: c.route.provider, upstreamModel: c.route.upstreamModel, reason: c.rejection?.reason })) },
+            'routes skipped by capability checks',
+          );
+        }
       }
 
       const clientGone = new AbortController();
@@ -383,13 +432,14 @@ export function chatRouter(deps: ChatDeps): Router {
       const deadline = timeoutController(timeouts.requestMs, 'request');
       const shutdown = new AbortController();
       const signal = AbortSignal.any([clientGone.signal, deadline.controller.signal, shutdown.signal]);
-      const outcome = new Outcome(req, auth, model.id, request.stream === true, needs.promptTokens, deps.accounting);
+      const outcome = new Outcome(req, auth, modelId, request.stream === true, needs.promptTokens, deps.accounting);
       outcome.pii = pii;
+      outcome.plan = plan;
       const run = <T>(attempt: (target: ProviderTarget, signal: AbortSignal) => Promise<T>) =>
         runWithFallback({
-          modelId: model.id,
+          modelId,
           candidates,
-          resolve: (route) => deps.registry.resolveTarget(model.id, route, auth.tenantId),
+          resolve: (route) => deps.registry.resolveTarget(routeModel.get(route) ?? modelId, route, auth.tenantId),
           attempt,
           signal,
           deadlineAt: Date.now() + timeouts.requestMs,
@@ -420,7 +470,7 @@ export function chatRouter(deps: ChatDeps): Router {
         const lookup = await deps.cache.lookup({
           tenantId: auth.tenantId,
           threshold: auth.tenantCacheThreshold,
-          modelId: model.id,
+          modelId,
           request,
           headers: req.headers,
           signal,
@@ -509,7 +559,7 @@ export function chatRouter(deps: ChatDeps): Router {
     if (body.usage) outcome.usage = body.usage;
     else outcome.completionText = body.choices.map((c) => c.message.content ?? '').join('');
     if (droppedParams.length > 0) res.req.log.info({ provider: result.target.provider, droppedParams }, 'params dropped for provider');
-    res.set(resultHeaders(result, droppedParams)).json(pii.active ? restoreCompletion(body, pii) : body);
+    res.set({ ...resultHeaders(result, droppedParams), ...outcome.routeHeaders() }).json(pii.active ? restoreCompletion(body, pii) : body);
     await outcome.finish('ok');
   }
 
@@ -605,7 +655,7 @@ export function chatRouter(deps: ChatDeps): Router {
     outcome.fromRun(result, result.target, result.position);
     if (stream.droppedParams.length > 0) req.log.info({ provider: result.target.provider, droppedParams: stream.droppedParams }, 'params dropped for provider');
     // If heartbeats already committed the response, these headers can no longer be sent.
-    writer.commit(resultHeaders(result, stream.droppedParams));
+    writer.commit({ ...resultHeaders(result, stream.droppedParams), ...outcome.routeHeaders() });
 
     let chunk: ChatChunk = result.value.first;
     // Placeholders can be split across chunks: the restorer holds back possible prefixes.

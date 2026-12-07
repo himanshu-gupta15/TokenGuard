@@ -22,7 +22,8 @@
     "db:migrate": "prisma migrate deploy",
     "db:seed": "tsx src/cli/seed.ts",
     "test:db": "vitest run -c vitest.db.config.ts",
-    "bench:pii": "tsx bench/pii-eval.ts"
+    "bench:pii": "tsx bench/pii-eval.ts",
+    "bench:routing": "tsx bench/routing-eval.ts"
   },
   "dependencies": {
     "@clickhouse/client": "^1.25.0",

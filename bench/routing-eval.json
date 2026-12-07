@@ -1,0 +1,1289 @@
+{
+  "description": "Labeled routing set: prompts a person would send to a cheap, standard or strong model. Labels were written before the classifier was tuned; borderline prompts are labeled by the cheapest tier that would reliably answer well.",
+  "cases": [
+    {
+      "id": "cheap-1",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "What is the capital of Australia?"
+        }
+      ]
+    },
+    {
+      "id": "cheap-2",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Translate 'Where is the railway station?' into Hindi."
+        }
+      ]
+    },
+    {
+      "id": "cheap-3",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Fix the grammar: 'He don't like going their on weekends.'"
+        }
+      ]
+    },
+    {
+      "id": "cheap-4",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Summarize in one line: The meeting was moved from Monday to Wednesday because the client could not attend."
+        }
+      ]
+    },
+    {
+      "id": "cheap-5",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Is this review positive or negative? 'The food was cold and the waiter was rude.'"
+        }
+      ]
+    },
+    {
+      "id": "cheap-6",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Give me a synonym for 'happy'."
+        }
+      ]
+    },
+    {
+      "id": "cheap-7",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Convert 72 degrees Fahrenheit to Celsius."
+        }
+      ]
+    },
+    {
+      "id": "cheap-8",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Who wrote Pride and Prejudice?"
+        }
+      ]
+    },
+    {
+      "id": "cheap-9",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Define photosynthesis in one sentence."
+        }
+      ]
+    },
+    {
+      "id": "cheap-10",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "hi"
+        }
+      ]
+    },
+    {
+      "id": "cheap-11",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Thanks, that worked!"
+        }
+      ]
+    },
+    {
+      "id": "cheap-12",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Rephrase this to sound more polite: 'Send me the report now.'"
+        }
+      ]
+    },
+    {
+      "id": "cheap-13",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Extract the email-like placeholders and dates from: 'Meet on 5 March, ping [[PII_EMAIL_1]].'"
+        }
+      ]
+    },
+    {
+      "id": "cheap-14",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "What is 15% of 200?"
+        }
+      ]
+    },
+    {
+      "id": "cheap-15",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "How many grams are in a kilogram?"
+        }
+      ]
+    },
+    {
+      "id": "cheap-16",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Suggest a title for a blog post about monsoon travel in Kerala."
+        }
+      ]
+    },
+    {
+      "id": "cheap-17",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Give me 5 hashtags for a coffee shop opening."
+        }
+      ]
+    },
+    {
+      "id": "cheap-18",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "What's the plural of 'cactus'?"
+        }
+      ]
+    },
+    {
+      "id": "cheap-19",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Correct the spelling: 'recieve, seperate, definately'."
+        }
+      ]
+    },
+    {
+      "id": "cheap-20",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Classify this ticket as billing, technical or other: 'I was charged twice this month.'"
+        }
+      ]
+    },
+    {
+      "id": "cheap-21",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "When did India gain independence?"
+        }
+      ]
+    },
+    {
+      "id": "cheap-22",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Translate 'good morning, how are you?' to French."
+        }
+      ]
+    },
+    {
+      "id": "cheap-23",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "What does HTTP stand for?"
+        }
+      ]
+    },
+    {
+      "id": "cheap-24",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Is a tomato a fruit or a vegetable? Answer in one word."
+        }
+      ]
+    },
+    {
+      "id": "cheap-25",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Make this shorter: 'We would like to inform you that your package has been dispatched and will reach you soon.'"
+        }
+      ]
+    },
+    {
+      "id": "cheap-26",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "What is the boiling point of water at sea level?"
+        }
+      ]
+    },
+    {
+      "id": "cheap-27",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "List the days of the week in Spanish."
+        }
+      ]
+    },
+    {
+      "id": "cheap-28",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "What is the meaning of 'serendipity'?"
+        }
+      ]
+    },
+    {
+      "id": "cheap-29",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Rewrite in passive voice: 'The chef cooked the meal.'"
+        }
+      ]
+    },
+    {
+      "id": "cheap-30",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Good morning!"
+        }
+      ]
+    },
+    {
+      "id": "cheap-31",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Which planet is closest to the sun?"
+        }
+      ]
+    },
+    {
+      "id": "cheap-32",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "What is the chemical symbol for gold?"
+        }
+      ]
+    },
+    {
+      "id": "cheap-33",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Tell me a fun fact about elephants."
+        }
+      ]
+    },
+    {
+      "id": "cheap-34",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "tl;dr: The quarterly sales rose 12% thanks to the festive season, while costs stayed flat."
+        }
+      ]
+    },
+    {
+      "id": "cheap-35",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Paraphrase: 'The early bird catches the worm.'"
+        }
+      ]
+    },
+    {
+      "id": "cheap-36",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "What time zone is Mumbai in?"
+        }
+      ]
+    },
+    {
+      "id": "cheap-37",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Spell 'necessary' backwards."
+        }
+      ]
+    },
+    {
+      "id": "cheap-38",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Pick an emoji for 'celebration'."
+        }
+      ]
+    },
+    {
+      "id": "cheap-39",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "What is the square root of 144?"
+        }
+      ]
+    },
+    {
+      "id": "cheap-40",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Name three primary colors."
+        }
+      ]
+    },
+    {
+      "id": "standard-1",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Write a polite email to my landlord asking to fix the leaking kitchen tap this week."
+        }
+      ]
+    },
+    {
+      "id": "standard-2",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Explain how a refrigerator works to a 12-year-old."
+        }
+      ]
+    },
+    {
+      "id": "standard-3",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Write a Python function that checks whether a string is a palindrome."
+        }
+      ]
+    },
+    {
+      "id": "standard-4",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Compare renting vs buying a house in Bengaluru for a young professional."
+        }
+      ]
+    },
+    {
+      "id": "standard-5",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Plan a 3-day itinerary for Jaipur on a moderate budget."
+        }
+      ]
+    },
+    {
+      "id": "standard-6",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Explain the difference between TCP and UDP with examples."
+        }
+      ]
+    },
+    {
+      "id": "standard-7",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Write a SQL query to find the top 5 customers by total order value from orders(customer_id, amount)."
+        }
+      ]
+    },
+    {
+      "id": "standard-8",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Write a cover letter for a junior data analyst role at a fintech startup."
+        }
+      ]
+    },
+    {
+      "id": "standard-9",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "How does compound interest work? Give a simple example with numbers."
+        }
+      ]
+    },
+    {
+      "id": "standard-10",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Write a short story (about 300 words) about a lost umbrella finding its owner."
+        }
+      ]
+    },
+    {
+      "id": "standard-11",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Explain what a REST API is and how it differs from GraphQL."
+        }
+      ]
+    },
+    {
+      "id": "standard-12",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Create an outline for a presentation on climate change for high school students."
+        }
+      ]
+    },
+    {
+      "id": "standard-13",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Write a regex that matches Indian PIN codes and explain it."
+        }
+      ]
+    },
+    {
+      "id": "standard-14",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Review this paragraph and suggest improvements: 'Our product is good. It has many features. Customers like it. We want more customers.'"
+        }
+      ]
+    },
+    {
+      "id": "standard-15",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Explain how vaccines train the immune system."
+        }
+      ]
+    },
+    {
+      "id": "standard-16",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Write a bash script that backs up a folder to a dated tar.gz file."
+        }
+      ]
+    },
+    {
+      "id": "standard-17",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "What are the main causes of inflation, and how do central banks respond?"
+        }
+      ]
+    },
+    {
+      "id": "standard-18",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Write a LinkedIn post announcing that I completed a cloud certification."
+        }
+      ]
+    },
+    {
+      "id": "standard-19",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Explain the CAP theorem in simple terms."
+        }
+      ]
+    },
+    {
+      "id": "standard-20",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Give me a weekly workout plan for a beginner with no equipment."
+        }
+      ]
+    },
+    {
+      "id": "standard-21",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Write a JavaScript function to debounce another function, with a short usage example."
+        }
+      ]
+    },
+    {
+      "id": "standard-22",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Explain the difference between a list and a tuple in Python, with examples."
+        }
+      ]
+    },
+    {
+      "id": "standard-23",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Draft a project status update email: two tasks done, one blocked on design review."
+        }
+      ]
+    },
+    {
+      "id": "standard-24",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Why is the sky blue?"
+        }
+      ]
+    },
+    {
+      "id": "standard-25",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Explain how HTTPS keeps data secure."
+        }
+      ]
+    },
+    {
+      "id": "standard-26",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Write a product description for a handmade cotton tote bag."
+        }
+      ]
+    },
+    {
+      "id": "standard-27",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "How do I set up a Python virtual environment and install requirements?"
+        }
+      ]
+    },
+    {
+      "id": "standard-28",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Compare Postgres and MongoDB for a small e-commerce app."
+        }
+      ]
+    },
+    {
+      "id": "standard-29",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Write unit tests in Jest for a function add(a, b)."
+        }
+      ]
+    },
+    {
+      "id": "standard-30",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Explain what Kubernetes pods, deployments and services are."
+        }
+      ]
+    },
+    {
+      "id": "standard-31",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Write a 200-word speech for my sister's wedding."
+        }
+      ]
+    },
+    {
+      "id": "standard-32",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "How does a hash map work internally?"
+        }
+      ]
+    },
+    {
+      "id": "standard-33",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Create a study schedule for the next 4 weeks to prepare for a statistics exam."
+        }
+      ]
+    },
+    {
+      "id": "standard-34",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Write a short poem about Mumbai rains."
+        }
+      ]
+    },
+    {
+      "id": "standard-35",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Explain the pros of using TypeScript over JavaScript for a team project."
+        }
+      ]
+    },
+    {
+      "id": "standard-36",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Explain what overfitting is in machine learning and how to reduce it."
+        }
+      ]
+    },
+    {
+      "id": "standard-37",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Write a function in Go that reads a file line by line and counts words."
+        }
+      ]
+    },
+    {
+      "id": "standard-38",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Write a thank-you note to a mentor who helped me get my first job."
+        }
+      ]
+    },
+    {
+      "id": "standard-39",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Explain how DNS resolution works when I type a URL."
+        }
+      ]
+    },
+    {
+      "id": "standard-40",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Summarize the key differences between the old and new tax regimes in India and who benefits from each."
+        }
+      ]
+    },
+    {
+      "id": "strong-1",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Prove that there are infinitely many prime numbers."
+        }
+      ]
+    },
+    {
+      "id": "strong-2",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Design a scalable URL-shortening system handling 100M requests per day. Cover storage, caching, ID generation, and trade-offs."
+        }
+      ]
+    },
+    {
+      "id": "strong-3",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Analyze the trade-offs between eventual and strong consistency for a global payments ledger, step by step."
+        }
+      ]
+    },
+    {
+      "id": "strong-4",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "My Node.js service leaks memory under load. Here is the code:\n```js\nconst cache = {};\napp.get('/u/:id', async (req, res) => {\n  cache[req.params.id] = await db.user(req.params.id);\n  res.json(cache[req.params.id]);\n});\n```\nFind the root cause and propose a fix with bounded memory."
+        }
+      ]
+    },
+    {
+      "id": "strong-5",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Derive the closed-form solution for linear regression using matrix calculus and explain each step."
+        }
+      ]
+    },
+    {
+      "id": "strong-6",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Solve step by step: integrate x^2 * e^x dx, then verify by differentiating."
+        }
+      ]
+    },
+    {
+      "id": "strong-7",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Write a rigorous proof that the square root of 2 is irrational."
+        }
+      ]
+    },
+    {
+      "id": "strong-8",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Design the database schema and API for a multi-tenant SaaS billing system with usage-based pricing, proration, and refunds. Discuss edge cases."
+        }
+      ]
+    },
+    {
+      "id": "strong-9",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Analyze this contract clause for risks to the vendor and suggest safer wording: 'The vendor shall indemnify the client for any and all losses arising from the use of the software.'"
+        }
+      ]
+    },
+    {
+      "id": "strong-10",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Explain, step by step, how the Raft consensus algorithm handles leader election and log replication, including failure scenarios."
+        }
+      ]
+    },
+    {
+      "id": "strong-11",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Given this Python code, find the race condition and fix it:\n```python\ncount = 0\ndef worker():\n    global count\n    for _ in range(100000):\n        count += 1\nthreads = [threading.Thread(target=worker) for _ in range(8)]\n```"
+        }
+      ]
+    },
+    {
+      "id": "strong-12",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Critically evaluate the claim that remote work reduces productivity, using evidence and counterarguments."
+        }
+      ]
+    },
+    {
+      "id": "strong-13",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Design an algorithm to find the k most frequent elements in a stream of 10 billion items with limited memory. Analyze time and space complexity."
+        }
+      ]
+    },
+    {
+      "id": "strong-14",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "A bag has 5 red and 7 blue balls. Three are drawn without replacement. What is the probability that at least two are red? Show your reasoning step by step."
+        }
+      ]
+    },
+    {
+      "id": "strong-15",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Write a comprehensive technical design doc for migrating a monolith to microservices, including rollout strategy, data migration and risks."
+        }
+      ]
+    },
+    {
+      "id": "strong-16",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Prove by induction that the sum of the first n odd numbers is n^2."
+        }
+      ]
+    },
+    {
+      "id": "strong-17",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Analyze the time complexity of this function and optimize it:\n```python\ndef has_dup(a):\n    for i in range(len(a)):\n        for j in range(i+1, len(a)):\n            if a[i] == a[j]:\n                return True\n    return False\n```"
+        }
+      ]
+    },
+    {
+      "id": "strong-18",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Compare three approaches to rate limiting in a distributed API gateway (token bucket, sliding window log, sliding window counter). Analyze accuracy, memory and failure modes."
+        }
+      ]
+    },
+    {
+      "id": "strong-19",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Design a recommendation system for an Indian grocery delivery app. Cover cold start, features, evaluation metrics and trade-offs."
+        }
+      ]
+    },
+    {
+      "id": "strong-20",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Explain the derivation of the Black-Scholes equation and its key assumptions."
+        }
+      ]
+    },
+    {
+      "id": "strong-21",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Debug this: my React app re-renders endlessly.\n```jsx\nfunction App() {\n  const [data, setData] = useState([]);\n  useEffect(() => { fetch('/api').then(r => r.json()).then(setData); });\n  return <List items={data} />;\n}\n```\nExplain the root cause step by step and fix it."
+        }
+      ]
+    },
+    {
+      "id": "strong-22",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Assess the security of storing JWTs in localStorage versus httpOnly cookies, including XSS and CSRF trade-offs, and recommend an approach."
+        }
+      ]
+    },
+    {
+      "id": "strong-23",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Solve the recurrence T(n) = 2T(n/2) + n log n and prove the bound."
+        }
+      ]
+    },
+    {
+      "id": "strong-24",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Plan and execute a data strategy for a hospital chain: data governance, privacy (DPDP Act), analytics roadmap, and risks. Be detailed."
+        }
+      ]
+    },
+    {
+      "id": "strong-25",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Analyze why this SQL query is slow on 50M rows and rewrite it:\n```sql\nSELECT * FROM orders WHERE YEAR(created_at) = 2024 AND status LIKE '%paid%' ORDER BY amount DESC;\n```"
+        }
+      ]
+    },
+    {
+      "id": "strong-26",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Design a fault-tolerant event-sourcing architecture for an order management system. Discuss snapshots, idempotency, and replay edge cases."
+        }
+      ]
+    },
+    {
+      "id": "strong-27",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Formally show that the halting problem is undecidable."
+        }
+      ]
+    },
+    {
+      "id": "strong-28",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Evaluate the economic implications of a universal basic income in India, with a rigorous look at funding, inflation and labour effects."
+        }
+      ]
+    },
+    {
+      "id": "strong-29",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Write a detailed report comparing LLM fine-tuning, RAG, and prompt engineering for a legal document assistant, with trade-offs and a recommendation."
+        }
+      ]
+    },
+    {
+      "id": "strong-30",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Find the eigenvalues and eigenvectors of the matrix [[2, 1], [1, 2]] and explain each step."
+        }
+      ]
+    },
+    {
+      "id": "strong-31",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Design a concurrency-safe in-memory LRU cache in Java with O(1) operations and explain the edge cases."
+        }
+      ]
+    },
+    {
+      "id": "strong-32",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Analyze the root cause of intermittent 502 errors behind an Nginx reverse proxy to a Node.js upstream with keep-alive enabled. Walk through hypotheses step by step."
+        }
+      ]
+    },
+    {
+      "id": "strong-33",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Derive the expected number of coin flips to get two heads in a row."
+        }
+      ]
+    },
+    {
+      "id": "strong-34",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Critique this system design: a single Postgres instance stores sessions, queues and analytics for 2M daily users. Propose a better architecture."
+        }
+      ]
+    },
+    {
+      "id": "strong-35",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Prove that every tree with n nodes has exactly n-1 edges."
+        }
+      ]
+    },
+    {
+      "id": "strong-36",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Design a protocol for secure peer-to-peer file sharing with end-to-end encryption and analyze its threat model."
+        }
+      ]
+    },
+    {
+      "id": "strong-37",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Analyze this stack trace and find the bug:\n```\nTypeError: Cannot read properties of undefined (reading 'map')\n    at renderList (List.jsx:12)\n    at App (App.jsx:30)\n```\n```jsx\nfunction List({ items }) { return items.map(i => <li>{i}</li>); }\n```\nExplain step by step and fix it with edge cases handled."
+        }
+      ]
+    },
+    {
+      "id": "strong-38",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Compute the limit of (1 + 1/n)^n as n approaches infinity and prove it rigorously."
+        }
+      ]
+    },
+    {
+      "id": "strong-39",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Evaluate three strategies for reducing churn in a subscription business with a detailed analysis of costs, risks and expected impact."
+        }
+      ]
+    },
+    {
+      "id": "strong-40",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Design an end-to-end ML pipeline for fraud detection on UPI transactions, covering features, class imbalance, latency, monitoring and trade-offs."
+        }
+      ]
+    },
+    {
+      "id": "multi-1",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "I want to learn Python."
+        },
+        {
+          "role": "assistant",
+          "content": "Great! What is your goal?"
+        },
+        {
+          "role": "user",
+          "content": "Data analysis."
+        },
+        {
+          "role": "assistant",
+          "content": "Start with pandas."
+        },
+        {
+          "role": "user",
+          "content": "Which topics first?"
+        },
+        {
+          "role": "assistant",
+          "content": "DataFrames, indexing, groupby."
+        },
+        {
+          "role": "user",
+          "content": "Can you make me a 2-week plan for these topics?"
+        }
+      ]
+    },
+    {
+      "id": "multi-2",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "What is the capital of Japan?"
+        },
+        {
+          "role": "assistant",
+          "content": "Tokyo."
+        },
+        {
+          "role": "user",
+          "content": "And of South Korea?"
+        }
+      ]
+    },
+    {
+      "id": "param-1",
+      "expected": "strong",
+      "max_tokens": 4000,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Write a detailed report on the history of Indian railways, with sections on colonial origins, nationalisation, and modernisation."
+        }
+      ]
+    },
+    {
+      "id": "param-2",
+      "expected": "cheap",
+      "max_tokens": 20,
+      "messages": [
+        {
+          "role": "user",
+          "content": "Answer yes or no: is Python dynamically typed?"
+        }
+      ]
+    },
+    {
+      "id": "long-1",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Summarize the main points of these meeting notes and list action items:\n- Item 0: the team discussed the vendor timeline, budget approval and hiring plan for Q1, and agreed to follow up next week.\n- Item 1: the team discussed the vendor timeline, budget approval and hiring plan for Q2, and agreed to follow up next week.\n- Item 2: the team discussed the vendor timeline, budget approval and hiring plan for Q3, and agreed to follow up next week.\n- Item 3: the team discussed the vendor timeline, budget approval and hiring plan for Q4, and agreed to follow up next week.\n- Item 4: the team discussed the vendor timeline, budget approval and hiring plan for Q1, and agreed to follow up next week.\n- Item 5: the team discussed the vendor timeline, budget approval and hiring plan for Q2, and agreed to follow up next week.\n- Item 6: the team discussed the vendor timeline, budget approval and hiring plan for Q3, and agreed to follow up next week.\n- Item 7: the team discussed the vendor timeline, budget approval and hiring plan for Q4, and agreed to follow up next week.\n- Item 8: the team discussed the vendor timeline, budget approval and hiring plan for Q1, and agreed to follow up next week.\n- Item 9: the team discussed the vendor timeline, budget approval and hiring plan for Q2, and agreed to follow up next week.\n- Item 10: the team discussed the vendor timeline, budget approval and hiring plan for Q3, and agreed to follow up next week.\n- Item 11: the team discussed the vendor timeline, budget approval and hiring plan for Q4, and agreed to follow up next week.\n- Item 12: the team discussed the vendor timeline, budget approval and hiring plan for Q1, and agreed to follow up next week.\n- Item 13: the team discussed the vendor timeline, budget approval and hiring plan for Q2, and agreed to follow up next week.\n- Item 14: the team discussed the vendor timeline, budget approval and hiring plan for Q3, and agreed to follow up next week.\n- Item 15: the team discussed the vendor timeline, budget approval and hiring plan for Q4, and agreed to follow up next week.\n- Item 16: the team discussed the vendor timeline, budget approval and hiring plan for Q1, and agreed to follow up next week.\n- Item 17: the team discussed the vendor timeline, budget approval and hiring plan for Q2, and agreed to follow up next week.\n- Item 18: the team discussed the vendor timeline, budget approval and hiring plan for Q3, and agreed to follow up next week.\n- Item 19: the team discussed the vendor timeline, budget approval and hiring plan for Q4, and agreed to follow up next week.\n- Item 20: the team discussed the vendor timeline, budget approval and hiring plan for Q1, and agreed to follow up next week.\n- Item 21: the team discussed the vendor timeline, budget approval and hiring plan for Q2, and agreed to follow up next week.\n- Item 22: the team discussed the vendor timeline, budget approval and hiring plan for Q3, and agreed to follow up next week.\n- Item 23: the team discussed the vendor timeline, budget approval and hiring plan for Q4, and agreed to follow up next week.\n- Item 24: the team discussed the vendor timeline, budget approval and hiring plan for Q1, and agreed to follow up next week.\n- Item 25: the team discussed the vendor timeline, budget approval and hiring plan for Q2, and agreed to follow up next week.\n- Item 26: the team discussed the vendor timeline, budget approval and hiring plan for Q3, and agreed to follow up next week.\n- Item 27: the team discussed the vendor timeline, budget approval and hiring plan for Q4, and agreed to follow up next week.\n- Item 28: the team discussed the vendor timeline, budget approval and hiring plan for Q1, and agreed to follow up next week.\n- Item 29: the team discussed the vendor timeline, budget approval and hiring plan for Q2, and agreed to follow up next week.\n- Item 30: the team discussed the vendor timeline, budget approval and hiring plan for Q3, and agreed to follow up next week.\n- Item 31: the team discussed the vendor timeline, budget approval and hiring plan for Q4, and agreed to follow up next week.\n- Item 32: the team discussed the vendor timeline, budget approval and hiring plan for Q1, and agreed to follow up next week.\n- Item 33: the team discussed the vendor timeline, budget approval and hiring plan for Q2, and agreed to follow up next week.\n- Item 34: the team discussed the vendor timeline, budget approval and hiring plan for Q3, and agreed to follow up next week.\n- Item 35: the team discussed the vendor timeline, budget approval and hiring plan for Q4, and agreed to follow up next week.\n- Item 36: the team discussed the vendor timeline, budget approval and hiring plan for Q1, and agreed to follow up next week.\n- Item 37: the team discussed the vendor timeline, budget approval and hiring plan for Q2, and agreed to follow up next week.\n- Item 38: the team discussed the vendor timeline, budget approval and hiring plan for Q3, and agreed to follow up next week.\n- Item 39: the team discussed the vendor timeline, budget approval and hiring plan for Q4, and agreed to follow up next week.\n- Item 40: the team discussed the vendor timeline, budget approval and hiring plan for Q1, and agreed to follow up next week.\n- Item 41: the team discussed the vendor timeline, budget approval and hiring plan for Q2, and agreed to follow up next week.\n- Item 42: the team discussed the vendor timeline, budget approval and hiring plan for Q3, and agreed to follow up next week.\n- Item 43: the team discussed the vendor timeline, budget approval and hiring plan for Q4, and agreed to follow up next week.\n- Item 44: the team discussed the vendor timeline, budget approval and hiring plan for Q1, and agreed to follow up next week.\n- Item 45: the team discussed the vendor timeline, budget approval and hiring plan for Q2, and agreed to follow up next week.\n- Item 46: the team discussed the vendor timeline, budget approval and hiring plan for Q3, and agreed to follow up next week.\n- Item 47: the team discussed the vendor timeline, budget approval and hiring plan for Q4, and agreed to follow up next week.\n- Item 48: the team discussed the vendor timeline, budget approval and hiring plan for Q1, and agreed to follow up next week.\n- Item 49: the team discussed the vendor timeline, budget approval and hiring plan for Q2, and agreed to follow up next week.\n- Item 50: the team discussed the vendor timeline, budget approval and hiring plan for Q3, and agreed to follow up next week.\n- Item 51: the team discussed the vendor timeline, budget approval and hiring plan for Q4, and agreed to follow up next week.\n- Item 52: the team discussed the vendor timeline, budget approval and hiring plan for Q1, and agreed to follow up next week.\n- Item 53: the team discussed the vendor timeline, budget approval and hiring plan for Q2, and agreed to follow up next week.\n- Item 54: the team discussed the vendor timeline, budget approval and hiring plan for Q3, and agreed to follow up next week.\n- Item 55: the team discussed the vendor timeline, budget approval and hiring plan for Q4, and agreed to follow up next week.\n- Item 56: the team discussed the vendor timeline, budget approval and hiring plan for Q1, and agreed to follow up next week.\n- Item 57: the team discussed the vendor timeline, budget approval and hiring plan for Q2, and agreed to follow up next week.\n- Item 58: the team discussed the vendor timeline, budget approval and hiring plan for Q3, and agreed to follow up next week.\n- Item 59: the team discussed the vendor timeline, budget approval and hiring plan for Q4, and agreed to follow up next week."
+        }
+      ]
+    }
+  ]
+}

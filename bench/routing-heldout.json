@@ -1,0 +1,455 @@
+{
+  "description": "Held-out routing prompts, written after the classifier was tuned on routing-eval.json and never used for tuning. Accuracy here is the honest estimate.",
+  "cases": [
+    {
+      "id": "heldout-cheap-1",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "What is the currency of Japan?"
+        }
+      ]
+    },
+    {
+      "id": "heldout-cheap-2",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Translate 'thank you very much' into Tamil."
+        }
+      ]
+    },
+    {
+      "id": "heldout-cheap-3",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Fix typos: 'teh quick brwon fox'."
+        }
+      ]
+    },
+    {
+      "id": "heldout-cheap-4",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Who painted the Mona Lisa?"
+        }
+      ]
+    },
+    {
+      "id": "heldout-cheap-5",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Convert 5 miles to kilometers."
+        }
+      ]
+    },
+    {
+      "id": "heldout-cheap-6",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Is this email spam? 'You won a free iPhone, click here!'"
+        }
+      ]
+    },
+    {
+      "id": "heldout-cheap-7",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Give me an antonym of 'generous'."
+        }
+      ]
+    },
+    {
+      "id": "heldout-cheap-8",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "What year did the Berlin Wall fall?"
+        }
+      ]
+    },
+    {
+      "id": "heldout-cheap-9",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Hello there!"
+        }
+      ]
+    },
+    {
+      "id": "heldout-cheap-10",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Summarize in one sentence: The store will be closed on Sunday for maintenance and reopen Monday at 9am."
+        }
+      ]
+    },
+    {
+      "id": "heldout-cheap-11",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "What is the largest ocean?"
+        }
+      ]
+    },
+    {
+      "id": "heldout-cheap-12",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Rewrite this more formally: 'gonna be late, sorry'."
+        }
+      ]
+    },
+    {
+      "id": "heldout-cheap-13",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Extract the city names: 'I flew from Delhi to Pune via Hyderabad.'"
+        }
+      ]
+    },
+    {
+      "id": "heldout-cheap-14",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "How many minutes are in a day?"
+        }
+      ]
+    },
+    {
+      "id": "heldout-cheap-15",
+      "expected": "cheap",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Define 'latency' in networking in one line."
+        }
+      ]
+    },
+    {
+      "id": "heldout-standard-1",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Write an email to my team announcing a new leave policy."
+        }
+      ]
+    },
+    {
+      "id": "heldout-standard-2",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Explain how blockchain works in simple terms."
+        }
+      ]
+    },
+    {
+      "id": "heldout-standard-3",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Write a Python script that renames all .txt files in a folder to .md."
+        }
+      ]
+    },
+    {
+      "id": "heldout-standard-4",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Compare electric scooters and petrol scooters for daily city commuting."
+        }
+      ]
+    },
+    {
+      "id": "heldout-standard-5",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Plan a weekend trip to Goa for two people on a budget."
+        }
+      ]
+    },
+    {
+      "id": "heldout-standard-6",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "How does a credit score work in India?"
+        }
+      ]
+    },
+    {
+      "id": "heldout-standard-7",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Draft a short apology message to a customer whose order was delayed."
+        }
+      ]
+    },
+    {
+      "id": "heldout-standard-8",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Explain what Docker containers are and why people use them."
+        }
+      ]
+    },
+    {
+      "id": "heldout-standard-9",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Write a SQL query to count orders per month from orders(created_at)."
+        }
+      ]
+    },
+    {
+      "id": "heldout-standard-10",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Give me a 7-day vegetarian meal plan."
+        }
+      ]
+    },
+    {
+      "id": "heldout-standard-11",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Explain the difference between stocks and mutual funds."
+        }
+      ]
+    },
+    {
+      "id": "heldout-standard-12",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "How do I deploy a static website on GitHub Pages?"
+        }
+      ]
+    },
+    {
+      "id": "heldout-standard-13",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Write a haiku sequence of three poems about autumn."
+        }
+      ]
+    },
+    {
+      "id": "heldout-standard-14",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Explain the basics of how neural networks learn."
+        }
+      ]
+    },
+    {
+      "id": "heldout-standard-15",
+      "expected": "standard",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Write a function in JavaScript that groups an array of objects by a key."
+        }
+      ]
+    },
+    {
+      "id": "heldout-strong-1",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Prove that the sum of angles in a triangle is 180 degrees using Euclidean axioms."
+        }
+      ]
+    },
+    {
+      "id": "heldout-strong-2",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Design a real-time chat system for 10 million users, covering message delivery guarantees, presence, storage and trade-offs."
+        }
+      ]
+    },
+    {
+      "id": "heldout-strong-3",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Analyze the failure modes of two-phase commit and compare it with sagas for distributed transactions."
+        }
+      ]
+    },
+    {
+      "id": "heldout-strong-4",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Here is my Go code that deadlocks:\n```go\nvar mu sync.Mutex\nfunc a() { mu.Lock(); b(); mu.Unlock() }\nfunc b() { mu.Lock(); defer mu.Unlock() }\n```\nExplain the root cause and fix it."
+        }
+      ]
+    },
+    {
+      "id": "heldout-strong-5",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Derive the formula for the variance of a binomial distribution."
+        }
+      ]
+    },
+    {
+      "id": "heldout-strong-6",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Evaluate the risks of deploying an LLM chatbot in a bank's customer support, including compliance, hallucinations and data leakage. Recommend mitigations."
+        }
+      ]
+    },
+    {
+      "id": "heldout-strong-7",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Solve step by step: how many ways can 8 people sit around a round table if two particular people must not sit together?"
+        }
+      ]
+    },
+    {
+      "id": "heldout-strong-8",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Design a schema and indexing strategy for a time-series metrics store ingesting 1M points per second. Analyze query patterns and trade-offs."
+        }
+      ]
+    },
+    {
+      "id": "heldout-strong-9",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Critique this argument: 'Since AI can write code, software engineers will not be needed in 5 years.'"
+        }
+      ]
+    },
+    {
+      "id": "heldout-strong-10",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Analyze the time and space complexity of merge sort versus quicksort, including worst cases, and when to prefer each."
+        }
+      ]
+    },
+    {
+      "id": "heldout-strong-11",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Prove that a graph is bipartite if and only if it has no odd-length cycle."
+        }
+      ]
+    },
+    {
+      "id": "heldout-strong-12",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Find and fix the bug, explaining step by step:\n```python\ndef avg(xs):\n    return sum(xs) / len(xs)\nprint(avg([]))\n```\nHandle all edge cases."
+        }
+      ]
+    },
+    {
+      "id": "heldout-strong-13",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Write a detailed strategy for migrating a 5TB MySQL database to Postgres with zero downtime, including rollback plans."
+        }
+      ]
+    },
+    {
+      "id": "heldout-strong-14",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Compute the determinant of a 3x3 matrix [[1,2,3],[0,1,4],[5,6,0]] and explain each step."
+        }
+      ]
+    },
+    {
+      "id": "heldout-strong-15",
+      "expected": "strong",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Assess whether microservices or a modular monolith fits a 6-person startup, with a rigorous analysis of costs and risks."
+        }
+      ]
+    }
+  ]
+}
