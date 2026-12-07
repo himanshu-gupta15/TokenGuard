@@ -11,6 +11,10 @@
  * checkout, POST http://127.0.0.1:<MOCK_RAZORPAY_PORT>/__mock/subscriptions/<sub_id>/pay: the
  * mock sends the signed webhooks Razorpay would. Also /fail (renewal fails) and /renew.
  *
+ * DEV_RAZORPAY=real uses your Razorpay *test* account instead (RAZORPAY_KEY_ID, _KEY_SECRET,
+ * _WEBHOOK_SECRET, _PLAN_TEAM_MONTHLY, _PLAN_TEAM_YEARLY from the environment; live keys are
+ * refused). Razorpay's webhooks must reach this server: expose it with a tunnel.
+ *
  * It refuses to run with NODE_ENV=production or without the emulator.
  */
 import { MemoryAccountsStore } from '../accounts/memoryStore.js';
@@ -50,7 +54,29 @@ const razorpay = new MockRazorpay({
   ],
   webhookUrl: `http://127.0.0.1:${port}/api/billing/razorpay/webhook`,
 });
-const razorpayServer = await razorpay.listen(Number(env.MOCK_RAZORPAY_PORT ?? 9092));
+const realRazorpay = env.DEV_RAZORPAY === 'real';
+if (realRazorpay) {
+  const missing = ['RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET', 'RAZORPAY_WEBHOOK_SECRET', 'RAZORPAY_PLAN_TEAM_MONTHLY', 'RAZORPAY_PLAN_TEAM_YEARLY'].filter((k) => !env[k]);
+  if (missing.length > 0) throw new Error(`DEV_RAZORPAY=real needs ${missing.join(', ')}`);
+  if (!env.RAZORPAY_KEY_ID?.startsWith('rzp_test_')) throw new Error('DEV_RAZORPAY=real only takes test keys (rzp_test_…)');
+}
+const razorpayServer = realRazorpay ? null : await razorpay.listen(Number(env.MOCK_RAZORPAY_PORT ?? 9092));
+const razorpayEnv = realRazorpay
+  ? {
+      RAZORPAY_KEY_ID: env.RAZORPAY_KEY_ID,
+      RAZORPAY_KEY_SECRET: env.RAZORPAY_KEY_SECRET,
+      RAZORPAY_WEBHOOK_SECRET: env.RAZORPAY_WEBHOOK_SECRET,
+      RAZORPAY_PLAN_TEAM_MONTHLY: env.RAZORPAY_PLAN_TEAM_MONTHLY,
+      RAZORPAY_PLAN_TEAM_YEARLY: env.RAZORPAY_PLAN_TEAM_YEARLY,
+    }
+  : {
+      RAZORPAY_KEY_ID: razorpayDev.keyId,
+      RAZORPAY_KEY_SECRET: razorpayDev.keySecret,
+      RAZORPAY_WEBHOOK_SECRET: razorpayDev.webhookSecret,
+      RAZORPAY_PLAN_TEAM_MONTHLY: razorpayDev.monthly,
+      RAZORPAY_PLAN_TEAM_YEARLY: razorpayDev.yearly,
+      RAZORPAY_API_URL: razorpayServer?.url,
+    };
 const config = loadConfig({
   NODE_ENV: 'development',
   LOG_LEVEL: env.LOG_LEVEL ?? 'warn',
@@ -80,12 +106,7 @@ const config = loadConfig({
   DEMO_MODELS: env.DEMO_MODELS ?? 'auto,mock-small',
   DEMO_RPM_PER_IP: env.DEMO_RPM_PER_IP ?? '300',
   DEMO_DAILY_PER_IP: env.DEMO_DAILY_PER_IP ?? '5000',
-  RAZORPAY_KEY_ID: razorpayDev.keyId,
-  RAZORPAY_KEY_SECRET: razorpayDev.keySecret,
-  RAZORPAY_WEBHOOK_SECRET: razorpayDev.webhookSecret,
-  RAZORPAY_PLAN_TEAM_MONTHLY: razorpayDev.monthly,
-  RAZORPAY_PLAN_TEAM_YEARLY: razorpayDev.yearly,
-  RAZORPAY_API_URL: razorpayServer.url,
+  ...razorpayEnv,
   SSO_ENABLED: env.SSO_ENABLED ?? 'false',
 });
 const logger = createLogger({ level: config.LOG_LEVEL, pretty: false });
@@ -100,13 +121,13 @@ const gateway = createGateway(config, store, new MemoryKeyCache({ positiveSecond
 });
 const app = createApp({ config, logger, drain: lifecycle, routes: gateway.routes, checks: [] });
 const server = app.listen(port, '127.0.0.1', () => {
-  process.stdout.write(`dev:memory gateway on http://127.0.0.1:${port} (mock provider ${mock.url}, mock Razorpay ${razorpayServer.url}, Auth Emulator ${emulator})\n`);
+  process.stdout.write(`dev:memory gateway on http://127.0.0.1:${port} (mock provider ${mock.url}, ${razorpayServer ? `mock Razorpay ${razorpayServer.url}` : 'real Razorpay (test mode)'}, Auth Emulator ${emulator})\n`);
 });
 server.requestTimeout = 0;
 
 const stop = () => {
   server.closeAllConnections();
-  server.close(() => void Promise.all([mock.close(), razorpayServer.close()]).then(() => process.exit(0)));
+  server.close(() => void Promise.all([mock.close(), razorpayServer?.close()]).then(() => process.exit(0)));
 };
 process.on('SIGTERM', stop);
 process.on('SIGINT', stop);
