@@ -74,6 +74,8 @@ export const MAX_ROUTES = 8;
 export interface Store {
   createTenant(name: string): Promise<Tenant>;
   getTenant(id: string): Promise<Tenant | null>;
+  /** Oldest tenant with exactly this name (names are not unique), or null. */
+  findTenantByName(name: string): Promise<Tenant | null>;
   setTenantStatus(id: string, status: TenantStatus): Promise<Tenant | null>;
 
   createApiKey(key: NewApiKey): Promise<ApiKeyRecord>;

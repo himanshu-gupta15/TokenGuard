@@ -1,6 +1,6 @@
 /**
  * Runs one request against a model's routes in order: retries per route (backoff with full
- * jitter, or Retry-After), circuit breaker per provider, then the next route.
+ * jitter, or Retry-After), circuit breaker per provider credential, then the next route.
  *
  * - Client errors (provider 400/413/422) stop everything: another provider would reject the
  *   same request, and the client needs to see why.
@@ -144,7 +144,7 @@ export async function runWithFallback<T>(options: FallbackOptions<T>): Promise<F
     }
 
     for (let retry = 0; ; retry++) {
-      const decision = breaker.acquire(route.provider);
+      const decision = breaker.acquire(target.circuitKey);
       if (!decision.allowed) {
         if (log.attempts === 0) {
           log.reason = 'circuit open';

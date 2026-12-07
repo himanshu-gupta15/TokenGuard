@@ -37,7 +37,7 @@ function main(): void {
     negativeSeconds: config.KEY_NEGATIVE_CACHE_TTL_SECONDS,
     blockSeconds: DEFAULT_BLOCK_SECONDS,
   });
-  const gateway = createGateway(config, new PrismaStore(prisma), keyCache, logger);
+  const gateway = createGateway(config, new PrismaStore(prisma), keyCache, logger, { streams: lifecycle });
 
   const app = createApp({
     config,

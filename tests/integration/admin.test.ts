@@ -89,7 +89,7 @@ describe('admin: tenants and keys', () => {
 
 describe('admin: provider credentials and models', () => {
   it('stores provider keys encrypted and never returns them', async () => {
-    const res = await admin().put('/admin/provider-credentials/openai', { api_key: 'sk-proj-very-secret-123' });
+    const res = await admin().put('/admin/provider-credentials/openai', { api_key: 'sk-proj-very-secret-123' }); // gitleaks:allow (fake test key)
     expect(res.status).toBe(204);
     const row = gw.store.credentials.find((c) => c.provider === 'openai')!;
     expect(row.tenantId).toBeNull();

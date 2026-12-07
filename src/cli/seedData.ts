@@ -1,0 +1,92 @@
+/**
+ * What `npm run db:seed` creates, as a function so it can be tested. Idempotent: models and the
+ * mock credential are upserted, the tenant is found by name, and a key is only created when the
+ * tenant has no usable "dev key" (a plaintext key cannot be shown again, so an existing one is
+ * kept and only its prefix is reported).
+ */
+import { generateApiKey } from '../crypto/apiKeys.js';
+import { credentialContext, type SecretBox } from '../crypto/secretBox.js';
+import type { ModelInput, ModelRoute, ProviderName, Store } from '../db/store.js';
+
+type RouteInput = ModelRoute;
+const route = (provider: ProviderName, upstreamModel: string, contextWindow: number, maxOutputTokens: number, caps: { tools: boolean; vision: boolean; json: boolean }): RouteInput => ({
+  provider,
+  upstreamModel,
+  contextWindow,
+  maxOutputTokens,
+  supportsTools: caps.tools,
+  supportsVision: caps.vision,
+  supportsJsonMode: caps.json,
+});
+const ALL = { tools: true, vision: true, json: true };
+const NO_VISION = { tools: true, vision: false, json: true };
+
+const GEMINI_FLASH = route('gemini', 'gemini-2.5-flash', 1_048_576, 65_536, ALL);
+
+/** Each model's routes are its fallback chain, tried in order. */
+export const CATALOG: ModelInput[] = [
+  { id: 'gpt-4o-mini', enabled: true, routes: [route('openai', 'gpt-4o-mini', 128_000, 16_384, ALL)] },
+  { id: 'gpt-4o', enabled: true, routes: [route('openai', 'gpt-4o', 128_000, 16_384, ALL)] },
+  {
+    id: 'llama-3.3-70b',
+    enabled: true,
+    routes: [
+      route('groq', 'llama-3.3-70b-versatile', 131_072, 32_768, NO_VISION),
+      route('openrouter', 'meta-llama/llama-3.3-70b-instruct', 131_072, 16_384, NO_VISION),
+      GEMINI_FLASH,
+    ],
+  },
+  { id: 'llama-3.1-8b', enabled: true, routes: [route('groq', 'llama-3.1-8b-instant', 131_072, 131_072, NO_VISION)] },
+  { id: 'gemini-2.5-flash', enabled: true, routes: [GEMINI_FLASH] },
+  // OpenRouter-style id with a slash.
+  { id: 'meta-llama/llama-3.3-70b-instruct', enabled: true, routes: [route('openrouter', 'meta-llama/llama-3.3-70b-instruct', 131_072, 16_384, NO_VISION)] },
+];
+
+export const MOCK_MODELS: ModelInput[] = [
+  { id: 'mock-small', enabled: true, routes: [route('mock', 'mock-small', 8_192, 2_048, ALL)] },
+  { id: 'mock-large', enabled: true, routes: [route('mock', 'mock-large', 128_000, 8_192, ALL)] },
+  // Falls back from mock-small to mock-large (try it with "mock": {"scenario": "error", "target_models": ["mock-small"]}).
+  { id: 'mock-fallback', enabled: true, routes: [route('mock', 'mock-small', 8_192, 2_048, ALL), route('mock', 'mock-large', 128_000, 8_192, ALL)] },
+];
+
+export const DEV_TENANT = 'dev';
+export const DEV_KEY_NAME = 'dev key';
+
+export interface SeedResult {
+  models: number;
+  tenantId: string;
+  tenantCreated: boolean;
+  tenantDisabled: boolean;
+  /** Set only when a new key was created this run. */
+  newKey: string | null;
+  /** Prefix of the key kept from an earlier run, if any. */
+  existingKeyPrefix: string | null;
+}
+
+export async function seed(store: Store, options: { secretBox: SecretBox; mock: boolean; now?: () => Date }): Promise<SeedResult> {
+  const now = options.now ?? (() => new Date());
+  const models = options.mock ? [...CATALOG, ...MOCK_MODELS] : CATALOG;
+  for (const model of models) await store.upsertModel(model);
+
+  if (options.mock) {
+    await store.upsertProviderCredential({
+      provider: 'mock',
+      tenantId: null,
+      ...options.secretBox.seal('mock-key', credentialContext('mock', null)),
+    });
+  }
+
+  const existing = await store.findTenantByName(DEV_TENANT);
+  const tenant = existing ?? (await store.createTenant(DEV_TENANT));
+  const base = { models: models.length, tenantId: tenant.id, tenantCreated: !existing, tenantDisabled: tenant.status !== 'active' };
+  if (base.tenantDisabled) return { ...base, newKey: null, existingKeyPrefix: null };
+
+  const usable = (await store.listApiKeys(tenant.id)).find(
+    (k) => k.name === DEV_KEY_NAME && k.revokedAt === null && (k.expiresAt === null || k.expiresAt > now()),
+  );
+  if (usable) return { ...base, newKey: null, existingKeyPrefix: usable.prefix };
+
+  const key = generateApiKey();
+  await store.createApiKey({ tenantId: tenant.id, name: DEV_KEY_NAME, prefix: key.prefix, keyHash: key.hash, allowedModels: [], expiresAt: null });
+  return { ...base, newKey: key.plaintext, existingKeyPrefix: null };
+}

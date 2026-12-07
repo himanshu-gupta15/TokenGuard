@@ -43,6 +43,12 @@ export class MemoryStore implements Store {
     return t ? { ...t } : null;
   }
 
+  async findTenantByName(name: string): Promise<Tenant | null> {
+    this.check();
+    const t = [...this.tenants.values()].filter((x) => x.name === name).sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())[0];
+    return t ? { ...t } : null;
+  }
+
   async setTenantStatus(id: string, status: TenantStatus): Promise<Tenant | null> {
     this.check();
     const t = this.tenants.get(id);

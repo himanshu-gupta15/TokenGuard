@@ -15,8 +15,9 @@ import { z } from 'zod';
 export const mockOptionsSchema = z.object({
   /** ok: normal answer. error: HTTP error `status`. malformed: 200 with a broken body.
    *  hang: accept and never answer. midstream_fail: drop the connection after N content chunks.
-   *  stall: (stream) send headers and N content chunks, then go silent with the connection open. */
-  scenario: z.enum(['ok', 'error', 'malformed', 'hang', 'midstream_fail', 'stall']).default('ok'),
+   *  stall: (stream) send headers and N content chunks, then go silent with the connection open.
+   *  malformed_midstream: (stream) send N content chunks, then an event that is not valid JSON. */
+  scenario: z.enum(['ok', 'error', 'malformed', 'hang', 'midstream_fail', 'stall', 'malformed_midstream']).default('ok'),
   /** Apply the scenario only the first `times` calls (counted per `key`), then answer normally. */
   times: z.number().int().positive().optional(),
   key: z.string().default('default'),
@@ -51,8 +52,10 @@ export interface MockProvider {
   /** Requests received, newest last (bounded). Lets tests check what the gateway forwarded. */
   requests: RecordedRequest[];
   counts: Record<string, number>;
-  /** Responses whose connection closed before the mock finished them (the client aborted). */
-  stats: { closedEarly: number };
+  /** closedEarly: responses whose connection closed before the mock finished them (the client
+   *  aborted). streamsCompleted: streams written to the end. drainWaits: times a stream paused
+   *  because its reader was not keeping up (the mock respects backpressure, like real servers). */
+  stats: { closedEarly: number; streamsCompleted: number; drainWaits: number };
   reset(): void;
 }
 
@@ -119,19 +122,17 @@ class SseWriter {
     this.rand = mulberry32(seed);
   }
 
-  event(data: string): void {
+  /** Returns false when the socket buffer is full (the caller should wait for 'drain'). */
+  event(data: string): boolean {
     const bytes = Buffer.from(`data: ${data}\n\n`, 'utf8');
-    if (!this.split) {
-      this.res.write(bytes);
-      return;
-    }
+    if (!this.split) return this.res.write(bytes);
     this.carry = Buffer.concat([this.carry, bytes]);
     // Write a random prefix (possibly empty, possibly everything); keep the rest for the next write.
     const cut = Math.floor(this.rand() * (this.carry.length + 1));
-    if (cut > 0) {
-      this.res.write(this.carry.subarray(0, cut));
-      this.carry = this.carry.subarray(cut);
-    }
+    if (cut === 0) return true;
+    const ok = this.res.write(this.carry.subarray(0, cut));
+    this.carry = this.carry.subarray(cut);
+    return ok;
   }
 
   flush(): void {
@@ -144,7 +145,7 @@ export function createMockProvider(): MockProvider {
   const app = express();
   const requests: RecordedRequest[] = [];
   const counts: Record<string, number> = {};
-  const stats = { closedEarly: 0 };
+  const stats = { closedEarly: 0, streamsCompleted: 0, drainWaits: 0 };
   const timesUsed = new Map<string, number>();
   app.use(express.json({ limit: '20mb' }));
 
@@ -286,6 +287,13 @@ export function createMockProvider(): MockProvider {
         writer.flush();
         return; // keep the connection open and send nothing more
       }
+      if (opts.scenario === 'malformed_midstream' && i >= opts.fail_after_chunks) {
+        writer.event('{"id":"broken","choices":[{"delta":{"content":"x"');
+        writer.event('[DONE]');
+        writer.flush();
+        res.end();
+        return;
+      }
       if (opts.scenario === 'midstream_fail' && i >= opts.fail_after_chunks) {
         writer.flush();
         // Let already-written chunks reach the client, then drop the connection abruptly.
@@ -295,7 +303,14 @@ export function createMockProvider(): MockProvider {
       }
       await sleep(opts.token_delay_ms, abort.signal);
       if (abort.signal.aborted) return;
-      writer.event(chunk({ content: piece }, null));
+      if (!writer.event(chunk({ content: piece }, null))) {
+        stats.drainWaits++;
+        await new Promise<void>((resolve) => {
+          res.once('drain', resolve);
+          res.once('close', resolve);
+        });
+        if (abort.signal.aborted) return;
+      }
     }
     writer.event(chunk({}, opts.finish_reason));
     if (req.body.stream_options?.include_usage === true && !opts.omit_usage) {
@@ -304,6 +319,7 @@ export function createMockProvider(): MockProvider {
     writer.event('[DONE]');
     writer.flush();
     res.end();
+    stats.streamsCompleted++;
   });
 
   /**
@@ -400,6 +416,8 @@ export function createMockProvider(): MockProvider {
       requests.length = 0;
       for (const key of Object.keys(counts)) delete counts[key];
       stats.closedEarly = 0;
+      stats.streamsCompleted = 0;
+      stats.drainWaits = 0;
       timesUsed.clear();
     },
   };

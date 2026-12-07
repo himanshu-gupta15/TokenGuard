@@ -7,7 +7,7 @@ import { credentialContext } from '../../src/crypto/secretBox.js';
 import { MemoryStore } from '../../src/db/memoryStore.js';
 import type { ModelInput, ModelRoute, ProviderName } from '../../src/db/store.js';
 import { createGateway, type Gateway } from '../../src/gateway.js';
-import { createLifecycle } from '../../src/lifecycle.js';
+import { createLifecycle, type Lifecycle } from '../../src/lifecycle.js';
 import { captureLogger, TEST_ENV, testConfig, upCheck } from './app.js';
 
 export const ADMIN_TOKEN = TEST_ENV.ADMIN_TOKEN;
@@ -68,6 +68,7 @@ export const GEMINI_PROVIDER_KEY = 'AIza-mock-gemini-secret';
 
 export interface TestGateway {
   app: ReturnType<typeof createApp>;
+  lifecycle: Lifecycle;
   gateway: Gateway;
   store: MemoryStore;
   cache: MemoryKeyCache;
@@ -99,8 +100,9 @@ export async function buildGateway(options: BuildOptions = {}): Promise<TestGate
   const { logger, lines } = captureLogger();
   const store = new MemoryStore();
   const cache = new MemoryKeyCache({ positiveSeconds: 60, negativeSeconds: 10, blockSeconds: 30 });
-  const gateway = createGateway(config, store, cache, logger, { now: options.now, random: options.random ?? (() => 0) });
-  const app = createApp({ config, logger, checks: [upCheck('redis')], drain: createLifecycle(), routes: gateway.routes });
+  const lifecycle = createLifecycle();
+  const gateway = createGateway(config, store, cache, logger, { now: options.now, random: options.random ?? (() => 0), streams: lifecycle });
+  const app = createApp({ config, logger, checks: [upCheck('redis')], drain: lifecycle, routes: gateway.routes });
 
   for (const model of TEST_MODELS) await store.upsertModel(model);
   const sealCredential = async (provider: ProviderName, apiKey: string, tenantId: string | null) => {
@@ -124,16 +126,17 @@ export async function buildGateway(options: BuildOptions = {}): Promise<TestGate
     return { plaintext: key.plaintext, id: record.id };
   };
   const { plaintext } = await newKey();
-  return { app, gateway, store, cache, tenantId: tenant.id, apiKey: plaintext, newKey, lines, sealCredential };
+  return { app, lifecycle, gateway, store, cache, tenantId: tenant.id, apiKey: plaintext, newKey, lines, sealCredential };
 }
 
 /** Starts an app on a random local port (for clients that need a real URL, like the OpenAI SDK). */
-export async function listen(app: ReturnType<typeof createApp>): Promise<{ url: string; close: () => Promise<void> }> {
+export async function listen(app: ReturnType<typeof createApp>): Promise<{ url: string; server: Server; close: () => Promise<void> }> {
   const server: Server = createServer(app);
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const { port } = server.address() as AddressInfo;
   return {
     url: `http://127.0.0.1:${port}`,
+    server,
     close: () =>
       new Promise((r) => {
         server.closeAllConnections();

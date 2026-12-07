@@ -84,3 +84,12 @@ Choices not fixed by the spec, each with a one-line reason. Newest at the bottom
 - **One "chat completion finished" log line per request** (status, provider, upstream model, retries, fallback, per-route outcomes, token counts, usageEstimated, TTFT, latency; never prompts or keys). Phase 3 will send the same record to ClickHouse as the usage event.
 - **Mock provider additions**: `times`/`key` (fail only the first N calls, so retries can succeed), `target_models` (fail only some routes, so fallbacks can succeed), a `stall` scenario (silence with the connection open, for TTFT and idle timeouts), a count of responses the client closed early (proves the upstream request was aborted), and a Gemini `streamGenerateContent` endpoint.
 - **Provider connections are closed after the HTTP server has drained** during shutdown, so streams that are still finishing keep their upstream connection.
+
+### Phase 2 follow-ups
+
+- **Circuit breaker keyed by provider + credential** (`mock:global`, `mock:tenant:<id>`): a tenant's own key failing (for example its own 429s) only opens that tenant's circuit. Everyone on the gateway-wide key shares one circuit, which is right because they share its limits.
+- **The seed is idempotent**: models and the mock credential are upserted, the `dev` tenant is found by name (the oldest one, since names are not unique), and a key is created only if that tenant has no usable `dev key`. An existing key cannot be printed again, so only its prefix is shown; revoke it to get a new one. A disabled `dev` tenant is reported and left disabled.
+- **Streams that outlast `SHUTDOWN_TIMEOUT_MS` are ended, not cut**: shutdown asks each open stream to stop (aborting its upstream call), each writes an error event (`server_shutting_down`, 503-style) and `[DONE]`, and sockets close only after that (at most 1 s more). A stream still waiting for its first token gets a JSON 503 with `Connection: close`.
+- **Idle keep-alive connections are closed every 100 ms while draining**, not only once at the start, so a request that finishes during shutdown does not hold the server open until the timeout.
+- **The mock respects backpressure** (waits for `drain`) like a real server, which is what lets the end-to-end slow-client test prove the gateway stops reading upstream when the client stops reading.
+- **CI uses `actions/checkout@v5` and `actions/setup-node@v5`**: the v4 actions target Node 20, which GitHub Actions deprecated.

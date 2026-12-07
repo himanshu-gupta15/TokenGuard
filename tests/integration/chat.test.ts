@@ -125,7 +125,8 @@ describe('provider failures', () => {
     [500, 'provider_error'],
     [503, 'provider_error'],
   ])('provider %i -> 502 %s', async (status, code) => {
-    const res = await chat({ model: 'mock-small', messages: hi, mock: { scenario: 'error', status, retry_after: 2 } });
+    // Retries are covered in reliability.test.ts; Retry-After 0 keeps these fast.
+    const res = await chat({ model: 'mock-small', messages: hi, mock: { scenario: 'error', status, retry_after: 0 } });
     expect(res.status).toBe(502);
     expect(res.body.error.code).toBe(code);
   });
@@ -137,11 +138,12 @@ describe('provider failures', () => {
   });
 
   it('a hanging provider times out -> 502 provider_timeout', async () => {
+    gw = await buildGateway({ mockUrl: mock.url, env: { PROVIDER_TIMEOUT_MS: '300', RETRY_MAX_RETRIES: '0' } });
     const started = Date.now();
     const res = await chat({ model: 'mock-small', messages: hi, mock: { scenario: 'hang' } });
     expect(res.status).toBe(502);
     expect(res.body.error.code).toBe('provider_timeout');
-    expect(Date.now() - started).toBeLessThan(5000);
+    expect(Date.now() - started).toBeLessThan(2000);
   });
 
   it('unreachable provider -> 502 provider_unreachable', async () => {

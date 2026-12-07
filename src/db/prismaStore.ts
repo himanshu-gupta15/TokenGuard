@@ -73,6 +73,11 @@ export class PrismaStore implements Store {
     return row ? toTenant(row) : null;
   }
 
+  async findTenantByName(name: string): Promise<Tenant | null> {
+    const row = await this.prisma.tenant.findFirst({ where: { name }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] });
+    return row ? toTenant(row) : null;
+  }
+
   async setTenantStatus(id: string, status: TenantStatus): Promise<Tenant | null> {
     if (!isUuid(id)) return null;
     try {

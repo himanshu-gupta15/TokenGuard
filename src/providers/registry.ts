@@ -7,6 +7,10 @@ import { createGeminiAdapter } from './gemini.js';
 import { createOpenAICompatibleAdapter } from './openaiCompatible.js';
 import type { ProviderAdapter, ProviderTarget } from './types.js';
 
+/** One circuit per provider credential: the gateway-wide key, or one tenant's own key. */
+export const circuitKey = (provider: ProviderName, credentialTenantId: string | null): string =>
+  credentialTenantId === null ? `${provider}:global` : `${provider}:tenant:${credentialTenantId}`;
+
 export type ProviderBaseUrls = Partial<Record<ProviderName, string>>;
 export type Adapters = Record<ProviderName, ProviderAdapter>;
 
@@ -85,7 +89,14 @@ export class ProviderRegistry {
       this.logger.error({ provider: credential.provider, keyVersion: credential.keyVersion }, 'provider credential failed to decrypt');
       throw new ApiError(502, `The credentials for provider ${route.provider} could not be read.`, 'server_error', 'provider_credential_invalid');
     }
-    return { provider: route.provider, modelId, upstreamModel: route.upstreamModel, baseUrl, apiKey };
+    return {
+      provider: route.provider,
+      modelId,
+      upstreamModel: route.upstreamModel,
+      baseUrl,
+      apiKey,
+      circuitKey: circuitKey(route.provider, credential.tenantId),
+    };
   }
 
   private async load(): Promise<Snapshot> {

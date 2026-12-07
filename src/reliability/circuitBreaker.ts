@@ -1,5 +1,5 @@
 /**
- * Circuit breaker per provider (in process memory, per gateway instance).
+ * Circuit breaker keyed by provider credential (in process memory, per gateway instance).
  *
  *   closed    -> counts failures; `failureThreshold` failures within `windowMs` opens it.
  *   open      -> every request skips the provider immediately, for `cooldownMs`.

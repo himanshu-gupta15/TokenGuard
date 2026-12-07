@@ -5,6 +5,7 @@ import type { KeyCache } from './auth/keyCache.js';
 import type { Config } from './config.js';
 import { SecretBox } from './crypto/secretBox.js';
 import type { Store } from './db/store.js';
+import type { StreamRegistry } from './lifecycle.js';
 import type { Logger } from './logger.js';
 import { createProviderAgent } from './providers/http.js';
 import { createAdapters, ProviderRegistry, type ProviderBaseUrls } from './providers/registry.js';
@@ -62,6 +63,8 @@ export function providerBaseUrls(config: GatewayConfig): ProviderBaseUrls {
 
 export interface GatewayOptions {
   now?: () => number;
+  /** Graceful shutdown ends open streams through this (the server passes its lifecycle). */
+  streams?: StreamRegistry;
   /** Randomness for retry jitter (tests pass a fixed one). */
   random?: () => number;
 }
@@ -102,6 +105,7 @@ export function createGateway(config: GatewayConfig, store: Store, keyCache: Key
         requestMs: config.REQUEST_TIMEOUT_MS,
       },
       random: options.random,
+      streams: options.streams,
     }),
     modelsRouter({ authenticator, registry }),
     adminRouter({

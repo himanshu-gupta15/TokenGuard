@@ -16,6 +16,11 @@ export interface ProviderTarget {
   baseUrl: string;
   /** Decrypted provider key. Lives only in memory for this call; never logged. */
   apiKey: string;
+  /**
+   * Circuit breaker key: provider + which credential ("mock:global" or "mock:tenant:<id>").
+   * A tenant's own key failing (e.g. its own rate limit) must not open the circuit for others.
+   */
+  circuitKey: string;
 }
 
 /** Minimal shape every chat completion must have; anything less is a malformed response. */

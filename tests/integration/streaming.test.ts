@@ -2,6 +2,7 @@
  * Streaming end to end: real HTTP server, real mock provider, fetch as the client (so chunks
  * arrive as they are sent and the client can disconnect mid-stream).
  */
+import { request as httpRequest, type IncomingMessage } from 'node:http';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { startMockProvider, type RunningMock } from '../../src/providers/mock/server.js';
 import { SseParser } from '../../src/streaming/sseParser.js';
@@ -196,6 +197,18 @@ describe('streaming: failures after the first byte', () => {
     await vi.waitFor(() => expect(mock.stats.closedEarly).toBe(1));
   });
 
+  it('a malformed chunk mid-stream: chunks so far, then an error event, then [DONE]; no fallback', async () => {
+    await start();
+    const res = await post({ model: 'chain', mock: { scenario: 'malformed_midstream', fail_after_chunks: 2, content: 'a b c d' } });
+    expect(res.status).toBe(200);
+    const { data, chunks, text } = await readSse(res);
+    expect(text).toBe('a b');
+    expect(chunks.at(-1)?.error).toMatchObject({ type: 'server_error', code: 'provider_malformed_response' });
+    expect(chunks.at(-1)?.error?.message).toContain('failed mid-stream');
+    expect(data.at(-1)).toBe('[DONE]');
+    expect(chatCount()).toBe(1);
+  });
+
   it('the total request timeout also ends a long stream cleanly', async () => {
     await start({ REQUEST_TIMEOUT_MS: '500' });
     const words = Array.from({ length: 50 }, (_, i) => `w${i}`).join(' ');
@@ -300,7 +313,7 @@ describe('streaming: circuit breaker', () => {
       expect(res.status).toBe(502);
       await res.text();
     }
-    expect(gw.gateway.breaker.state('mock')).toBe('open');
+    expect(gw.gateway.breaker.state('mock:global')).toBe('open');
 
     // Open: the provider is skipped immediately; it is not called at all.
     const before = chatCount();
@@ -312,11 +325,11 @@ describe('streaming: circuit breaker', () => {
 
     // After the cooldown one probe goes through; it succeeds and the circuit closes.
     now += 10_001;
-    expect(gw.gateway.breaker.state('mock')).toBe('half_open');
+    expect(gw.gateway.breaker.state('mock:global')).toBe('half_open');
     const probe = await post({ model: 'mock-small', mock: { content: 'recovered' } });
     expect(probe.status).toBe(200);
     expect((await readSse(probe)).text).toBe('recovered');
-    expect(gw.gateway.breaker.state('mock')).toBe('closed');
+    expect(gw.gateway.breaker.state('mock:global')).toBe('closed');
     expect((await post({ model: 'mock-small' })).status).toBe(200);
   });
 
@@ -334,7 +347,7 @@ describe('streaming: circuit breaker', () => {
     for (let i = 0; i < 2; i++) {
       await readSse(await post({ model: 'mock-small', mock: { scenario: 'midstream_fail', fail_after_chunks: 1 } }));
     }
-    expect(gw.gateway.breaker.state('mock')).toBe('open');
+    expect(gw.gateway.breaker.state('mock:global')).toBe('open');
   });
 });
 
@@ -366,4 +379,44 @@ describe('streaming: Gemini', () => {
     expect(chunks.at(-1)?.choices?.[0]?.finish_reason).toBe('content_filter');
     expect(data.at(-1)).toBe('[DONE]');
   });
+});
+
+describe('streaming: backpressure with a slow client', () => {
+  it('stops reading from the provider while the client is not reading, then delivers everything', async () => {
+    await start({ BODY_LIMIT: '30mb', STREAM_IDLE_TIMEOUT_MS: '300', STREAM_HEARTBEAT_MS: '100000' });
+    // ~12 MB of answer: far more than the socket buffers between mock, gateway and client.
+    const word = 'x'.repeat(4000);
+    const content = Array.from({ length: 3000 }, (_, i) => `${i}${word}`).join(' ');
+    const body = JSON.stringify({ model: 'mock-small', stream: true, messages: hi, mock: { content } });
+
+    const res = await new Promise<IncomingMessage>((resolve, reject) => {
+      const req = httpRequest(`${server!.url}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${gw.apiKey}`, 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) },
+      });
+      req.on('response', resolve).on('error', reject).end(body);
+    });
+    res.pause(); // the slow client: read nothing for a while
+
+    // The gateway stops pulling from the provider, so the provider has to wait for drain and
+    // cannot finish. (A gateway that ignored backpressure would buffer all 12 MB itself.)
+    await vi.waitFor(() => expect(mock.stats.drainWaits).toBeGreaterThan(0), { timeout: 5000 });
+    await new Promise((r) => setTimeout(r, 1000)); // well past the 300 ms idle timeout
+    expect(mock.stats.streamsCompleted).toBe(0);
+
+    // The client catches up: everything arrives, and the pause was not mistaken for an idle provider.
+    let raw = '';
+    res.setEncoding('utf8');
+    res.on('data', (chunk: string) => {
+      raw += chunk;
+    });
+    res.resume();
+    await new Promise((resolve) => res.on('end', resolve));
+    const events = new SseParser().push(raw).map((e) => e.data);
+    expect(events.at(-1)).toBe('[DONE]');
+    const chunks = events.slice(0, -1).map((d) => JSON.parse(d) as Chunk);
+    expect(chunks.some((c) => c.error)).toBe(false);
+    expect(chunks.map((c) => c.choices?.[0]?.delta.content ?? '').join('')).toBe(content);
+    expect(mock.stats.streamsCompleted).toBe(1);
+  }, 30_000);
 });

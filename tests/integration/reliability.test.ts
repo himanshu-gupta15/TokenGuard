@@ -239,3 +239,43 @@ describe('capability and context checks (before any provider is called)', () => 
     expect(res.headers['content-type']).toMatch(/application\/json/);
   });
 });
+
+describe('circuit breaker per provider credential', () => {
+  it("a tenant's own key being rate limited opens only that tenant's circuit", async () => {
+    await start({ CIRCUIT_FAILURE_THRESHOLD: '2', RETRY_MAX_RETRIES: '0' });
+    // Tenant B brings its own mock key; the default tenant uses the gateway-wide one.
+    const tenantB = await gw.store.createTenant('tenant-b');
+    await gw.sealCredential('mock', 'sk-tenant-b-own-key', tenantB.id);
+    const keyB = (await gw.newKey({ tenantId: tenantB.id })).plaintext;
+    const asB = (body: object) =>
+      request(gw.app).post('/v1/chat/completions').set('Authorization', `Bearer ${keyB}`).send({ messages: hi, ...body });
+
+    for (let i = 0; i < 2; i++) {
+      expect((await asB({ model: 'mock-small', mock: { scenario: 'error', status: 429 } })).status).toBe(502);
+    }
+    expect(mock.requests.at(-1)!.headers.authorization).toBe('Bearer sk-tenant-b-own-key');
+    expect(gw.gateway.breaker.state(`mock:tenant:${tenantB.id}`)).toBe('open');
+    expect(gw.gateway.breaker.state('mock:global')).toBe('closed');
+
+    // Tenant B is now skipped without a call...
+    const before = upstreamModels().length;
+    const skipped = await asB({ model: 'mock-small' });
+    expect(skipped.status).toBe(503);
+    expect(skipped.body.error.code).toBe('providers_unavailable');
+    expect(upstreamModels()).toHaveLength(before);
+
+    // ...while everyone on the gateway-wide key is unaffected.
+    const other = await chat({ model: 'mock-small' });
+    expect(other.status).toBe(200);
+    expect(mock.requests.at(-1)!.headers.authorization).toBe(`Bearer ${MOCK_PROVIDER_KEY}`);
+  });
+
+  it('failures on the gateway-wide key open its circuit for every tenant using it', async () => {
+    await start({ CIRCUIT_FAILURE_THRESHOLD: '2', RETRY_MAX_RETRIES: '0' });
+    for (let i = 0; i < 2; i++) await chat({ model: 'mock-small', mock: { scenario: 'error', status: 503 } });
+    const otherTenant = await gw.store.createTenant('other');
+    const otherKey = (await gw.newKey({ tenantId: otherTenant.id })).plaintext;
+    const res = await request(gw.app).post('/v1/chat/completions').set('Authorization', `Bearer ${otherKey}`).send({ model: 'mock-small', messages: hi });
+    expect(res.status).toBe(503);
+  });
+});

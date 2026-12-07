@@ -12,7 +12,7 @@ docker compose up -d redis postgres qdrant clickhouse
 npm install                   # also generates the Prisma client
 npm run db:migrate
 npm run mock &                # optional: fake provider on :9090
-npm run db:seed               # prints a dev API key once
+npm run db:seed               # prints a dev API key once; safe to re-run
 npm run dev                   # http://localhost:8080
 ```
 
@@ -76,7 +76,7 @@ Each model has an ordered list of **routes** (provider + upstream model + capabi
 1. **Capability checks first.** Routes that cannot serve the request are skipped before any call: missing tools, vision or JSON mode support, a context window smaller than the prompt plus the requested output, or `max_tokens` above the route's limit. If no route is left, the client gets a 400 (`model_capability_unsupported` or `context_length_exceeded`) explaining why each route was rejected.
 2. **Retries** (per route, `RETRY_MAX_RETRIES`, default 2) only for network errors, timeouts, 429 and 5xx; never for 400, 401, 403 or 404. Backoff is exponential with full jitter. A provider's `Retry-After` is respected up to `RETRY_AFTER_MAX_MS`; a longer one moves straight to the next route. No retry starts if it cannot finish before the request deadline.
 3. **Fallback** to the next route on any provider failure (including a 200 with a malformed body, auth failures and missing credentials). A provider 400 stops the chain: the request itself is the problem.
-4. **Circuit breaker per provider**: `CIRCUIT_FAILURE_THRESHOLD` failures (network, timeouts, 429, 5xx, malformed) within `CIRCUIT_WINDOW_MS` open it; an open provider is skipped without a call; after `CIRCUIT_COOLDOWN_MS` one probe at a time is let through and `CIRCUIT_SUCCESS_THRESHOLD` successes close it again. State is per gateway instance.
+4. **Circuit breaker per provider credential**: one circuit for the gateway-wide key of each provider, and one for each tenant's own key, so a tenant whose own key is rate limited does not cut off everyone else. `CIRCUIT_FAILURE_THRESHOLD` failures (network, timeouts, 429, 5xx, malformed) within `CIRCUIT_WINDOW_MS` open it; an open circuit is skipped without a call; after `CIRCUIT_COOLDOWN_MS` one probe at a time is let through and `CIRCUIT_SUCCESS_THRESHOLD` successes close it again. State is per gateway instance.
 5. **All routes failed** → 502 `all_providers_failed`, listing every provider/model tried and why (no keys or prompts). Every circuit open → 503 `providers_unavailable` with `Retry-After`. With a single route the specific error is returned (`provider_timeout`, `provider_rate_limited`, ...).
 
 Timeouts (all configurable): `PROVIDER_CONNECT_TIMEOUT_MS` (TCP/TLS connect), `STREAM_TTFT_TIMEOUT_MS` (first chunk), `STREAM_IDLE_TIMEOUT_MS` (gap between chunks), `PROVIDER_TIMEOUT_MS` (one non-streaming attempt) and `REQUEST_TIMEOUT_MS` (the whole request, including retries, fallbacks and the full stream; 504 `request_timeout`).
@@ -129,7 +129,7 @@ Model ids containing `/` (OpenRouter style) work everywhere: `GET /v1/models/met
 | `npm run build` / `npm start` | Compile to `dist/` / run compiled server |
 | `npm test` | Unit + integration tests (vitest, no real providers or datastores needed) |
 | `npm run test:db` | Same contract tests against real Postgres + Redis. Needs `TEST_DATABASE_URL` (name ending in `_test`) and `TEST_REDIS_URL` (non-zero DB) |
-| `npm run db:migrate` / `npm run db:seed` | Apply migrations / create a dev tenant, key and models |
+| `npm run db:migrate` / `npm run db:seed` | Apply migrations / create or update the dev tenant, key and models (idempotent: re-running creates nothing twice and keeps the existing key) |
 | `npm run lint` / `npm run typecheck` | ESLint / `tsc --noEmit` |
 | `npm run mock` | Start the mock provider (`MOCK_PORT`, default 9090) |
 
@@ -158,7 +158,7 @@ An OpenAI-compatible fake used by tests and benchmarks. Control it per request w
 
 | Field | Default | Effect |
 | --- | --- | --- |
-| `scenario` | `ok` | `ok`, `error`, `malformed` (200 with broken body), `hang`, `midstream_fail`, `stall` (stream: send `fail_after_chunks` chunks, then go silent) |
+| `scenario` | `ok` | `ok`, `error`, `malformed` (200 with broken body), `hang`, `midstream_fail`, `stall` (stream: send `fail_after_chunks` chunks, then go silent), `malformed_midstream` (stream: send `fail_after_chunks` chunks, then an invalid JSON event) |
 | `times` / `key` | – / `default` | Apply the scenario only to the first `times` calls with this `key`, then answer normally (for retry tests) |
 | `target_models` | – | Apply the scenario only when the upstream model is in this list (for fallback tests) |
 | `status` | `500` | HTTP status for `error` (e.g. 429, 500, 503, 400) |
@@ -174,7 +174,16 @@ It also serves `GET /v1/models`, deterministic `POST /v1/embeddings`, and Gemini
 
 ## Graceful shutdown
 
-On SIGTERM/SIGINT: mark draining, stop accepting connections, let in-flight requests and streams finish (up to `SHUTDOWN_TIMEOUT_MS`), force-close the rest, then flush buffers and close datastore connections.
+On SIGTERM/SIGINT: mark draining, stop accepting connections, let in-flight requests and streams finish (up to `SHUTDOWN_TIMEOUT_MS`). Streams still open after that get a final SSE error event (`server_shutting_down`) and `data: [DONE]` before their connection closes, and their upstream requests are aborted; a stream still waiting for its first token gets a JSON 503 instead. Then buffers are flushed and datastore connections closed.
+
+## Known limitations
+
+- **A slow first token sends headers early.** If the first chunk takes longer than `STREAM_HEARTBEAT_MS` (15 s), a heartbeat sends the response headers before the provider is known. The `x-tokenguard-*` result headers are then missing, and a failure before the first chunk arrives as an SSE error event instead of a JSON error with a 5xx status. Fallback still works in that window.
+- **Circuit breaker state is per gateway instance.** Each instance learns about a failing provider on its own; with N instances, a provider can see up to N times `CIRCUIT_FAILURE_THRESHOLD` failures before every instance stops calling it.
+- **Connect timeout precision is about one second.** undici checks connect timeouts on a coarse timer, so `PROVIDER_CONNECT_TIMEOUT_MS=300` fired after roughly 1 s in testing. Values of several seconds (the default is 10 s) behave as configured.
+- **One tokenizer for every estimate.** Context-window checks and missing-usage estimates use `o200k_base` for all providers, plus a flat 85 tokens per image. Llama, Gemini and others tokenize differently, so a request close to a model's limit can pass the check and still be rejected by the provider (which returns a 400).
+- **Redis Cluster is not supported.** The key-cache Lua scripts touch keys derived from set members, which Cluster rejects across slots. Use a single Redis node or Sentinel.
+- **Admin changes to models and provider keys take up to 30 seconds to reach other instances** (`REGISTRY_CACHE_TTL_MS`). The instance that handled the admin call applies them at once. API-key revocation and tenant disabling are immediate everywhere (they go through Redis).
 
 ## Design decisions
 

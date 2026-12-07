@@ -20,6 +20,7 @@ import { ApiError } from '../errors.js';
 import { asyncHandler } from '../middleware/asyncHandler.js';
 import { getAuth, requireApiKey } from '../middleware/auth.js';
 import { toClientError } from '../providers/errors.js';
+import type { StreamRegistry } from '../lifecycle.js';
 import type { Adapters, ProviderRegistry } from '../providers/registry.js';
 import { ProviderError, type ChatChunk, type ChatCompletion, type ChatStream, type ProviderTarget } from '../providers/types.js';
 import type { CircuitBreaker } from '../reliability/circuitBreaker.js';
@@ -49,6 +50,8 @@ export interface ChatDeps {
   retry: RetryPolicy;
   timeouts: ChatTimeouts;
   random?: () => number;
+  /** Lets graceful shutdown end open streams with a final error event. */
+  streams?: StreamRegistry;
 }
 
 export const modelErrors = {
@@ -62,7 +65,10 @@ export function isModelAllowed(allowedModels: string[], model: string): boolean 
   return allowedModels.length === 0 || allowedModels.includes(model);
 }
 
-type Status = 'ok' | 'client_cancelled' | 'error' | 'upstream_failed_midstream';
+type Status = 'ok' | 'client_cancelled' | 'error' | 'upstream_failed_midstream' | 'server_shutdown';
+
+const shuttingDown = () =>
+  new ApiError(503, 'The server is shutting down; the response is incomplete. Please retry.', 'service_unavailable_error', 'server_shutting_down');
 
 /** Facts about one request, logged once at the end. Never holds prompts or keys. */
 class Outcome {
@@ -198,7 +204,8 @@ export function chatRouter(deps: ChatDeps): Router {
         if (!res.writableFinished) clientGone.abort();
       });
       const deadline = timeoutController(timeouts.requestMs, 'request');
-      const signal = AbortSignal.any([clientGone.signal, deadline.controller.signal]);
+      const shutdown = new AbortController();
+      const signal = AbortSignal.any([clientGone.signal, deadline.controller.signal, shutdown.signal]);
       const outcome = new Outcome(req, model.id, request.stream === true, needs.promptTokens);
       const run = <T>(attempt: (target: ProviderTarget, signal: AbortSignal) => Promise<T>) =>
         runWithFallback({
@@ -215,7 +222,7 @@ export function chatRouter(deps: ChatDeps): Router {
         });
 
       try {
-        if (request.stream === true) await streamCompletion(req, res, request, run, outcome, clientGone.signal);
+        if (request.stream === true) await streamCompletion(req, res, request, run, outcome, clientGone.signal, shutdown);
         else await completion(res, request, run, outcome);
       } finally {
         deadline.clear();
@@ -260,6 +267,41 @@ export function chatRouter(deps: ChatDeps): Router {
     run: Runner,
     outcome: Outcome,
     clientGone: AbortSignal,
+    shutdown: AbortController,
+  ): Promise<void> {
+    // On shutdown, aborting `shutdown` stops the upstream call; the code below then sends the
+    // final error event. Shutdown waits for that through `finished`.
+    let markFinished = () => {};
+    const finished = new Promise<void>((resolve) => {
+      markFinished = resolve;
+    });
+    const unregister = deps.streams?.registerStream(async () => {
+      shutdown.abort();
+      await finished;
+    });
+    try {
+      await streamBody(req, res, request, run, outcome, clientGone, shutdown.signal);
+    } finally {
+      unregister?.();
+      // Report "finished" only once the last bytes are flushed, so shutdown does not cut them off.
+      if (res.writableEnded && !res.writableFinished && !res.destroyed) {
+        await new Promise<void>((resolve) => {
+          res.once('finish', resolve);
+          res.once('close', resolve);
+        });
+      }
+      markFinished();
+    }
+  }
+
+  async function streamBody(
+    req: Request,
+    res: Response,
+    request: ChatRequest,
+    run: Runner,
+    outcome: Outcome,
+    clientGone: AbortSignal,
+    shutdown: AbortSignal,
   ): Promise<void> {
     const wantsUsage = request.stream_options?.include_usage === true;
     const writer = new SseWriter(res, timeouts.heartbeatMs);
@@ -291,6 +333,15 @@ export function chatRouter(deps: ChatDeps): Router {
         return;
       }
       outcome.fromRun(err);
+      if (shutdown.aborted && !clientGone.aborted) {
+        outcome.finish('server_shutdown', 'server_shutting_down');
+        if (writer.committed) return writer.fail(shuttingDown());
+        // Answer here rather than via the error handler: shutdown closes sockets as soon as this
+        // stream reports it is finished.
+        const error = shuttingDown();
+        res.status(error.status).set({ Connection: 'close', 'Retry-After': '1' }).json(error.toBody());
+        return;
+      }
       outcome.finish(err.cancelled ? 'client_cancelled' : 'error', err.apiError.code);
       if (err.cancelled) return writer.end();
       if (!writer.committed) throw err.apiError; // nothing sent yet: a normal JSON error
@@ -331,8 +382,14 @@ export function chatRouter(deps: ChatDeps): Router {
         writer.end();
         return;
       }
+      if (shutdown.aborted) {
+        req.log.info({ provider: result.target.provider }, 'server shutting down; stream ended with an error event');
+        outcome.finish('server_shutdown', 'server_shutting_down');
+        await writer.fail(shuttingDown());
+        return;
+      }
       if (!(raw instanceof ProviderError)) throw raw;
-      if (raw.kind !== 'aborted' && raw.timeoutPhase !== 'request') deps.breaker.failure({ key: raw.provider, probe: false });
+      if (raw.kind !== 'aborted' && raw.timeoutPhase !== 'request') deps.breaker.failure({ key: result.target.circuitKey, probe: false });
       req.log.warn({ provider: raw.provider, kind: raw.kind, status: raw.status, timeoutPhase: raw.timeoutPhase }, 'provider failed mid-stream');
       const apiError = midStreamError(raw);
       outcome.finish('upstream_failed_midstream', apiError.code);

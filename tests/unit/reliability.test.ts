@@ -132,7 +132,14 @@ describe('runWithFallback', () => {
     supportsVision: true,
     supportsJsonMode: true,
   });
-  const target = (r: ModelRoute): ProviderTarget => ({ provider: r.provider, modelId: 'm', upstreamModel: r.upstreamModel, baseUrl: 'http://x', apiKey: 'sk-secret-key' });
+  const target = (r: ModelRoute): ProviderTarget => ({
+    provider: r.provider,
+    modelId: 'm',
+    upstreamModel: r.upstreamModel,
+    baseUrl: 'http://x',
+    apiKey: 'sk-secret-key',
+    circuitKey: r.provider,
+  });
   const silent = createLogger({ level: 'silent' });
 
   function options(

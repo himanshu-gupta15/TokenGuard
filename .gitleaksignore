@@ -1,0 +1,2 @@
+# Fake keys used by tests to prove secrets are never stored, returned or logged.
+d77a30f463c855f0506edbc1031408d1b4dad5ac:tests/integration/admin.test.ts:generic-api-key:92

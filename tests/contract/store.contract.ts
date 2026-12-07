@@ -108,6 +108,16 @@ export function defineStoreContract(name: string, setup: () => Promise<Store>) {
       expect(await store.listProviderCredentials()).toHaveLength(2);
     });
 
+    it('finds the oldest tenant by exact name', async () => {
+      expect(await store.findTenantByName('dev')).toBeNull();
+      const first = await store.createTenant('dev');
+      await new Promise((r) => setTimeout(r, 5));
+      await store.createTenant('dev');
+      await store.createTenant('Dev');
+      expect((await store.findTenantByName('dev'))?.id).toBe(first.id);
+      expect(await store.findTenantByName('de')).toBeNull();
+    });
+
     it('rejects a credential for a missing tenant', async () => {
       await expect(
         store.upsertProviderCredential({ provider: 'openai', tenantId: '00000000-0000-4000-8000-000000000000', ...sealed(1) }),
