@@ -22,13 +22,12 @@ import type { Logger } from './logger.js';
 import { createProviderAgent } from './providers/http.js';
 import { createAdapters, ProviderRegistry, type ProviderBaseUrls } from './providers/registry.js';
 import { CircuitBreaker } from './reliability/circuitBreaker.js';
-import { dashboardRouter } from './routes/dashboard.js';
 import { auditSink } from './accounts/audit.js';
 import { accountsRouters, type InviteMailer } from './routes/accounts.js';
 import type { Identity } from './accounts/identity.js';
 import type { AccountsStore } from './accounts/store.js';
-import { adminRouter } from './routes/admin.js';
-import { chatRouter } from './routes/chat.js';
+import { adminRouter, catalog } from './routes/admin.js';
+import { chatHandler, chatRouter, type ChatDeps } from './routes/chat.js';
 import { isRoutingConfigured } from './routing/autoRouter.js';
 import { HeuristicClassifier } from './routing/classifier.js';
 import { embeddingsRouter } from './routes/embeddings.js';
@@ -234,33 +233,34 @@ export function createGateway(config: GatewayConfig, store: Store, keyCache: Key
   const routingTiers = { cheap: config.ROUTING_CHEAP_MODELS, standard: config.ROUTING_STANDARD_MODELS, strong: config.ROUTING_STRONG_MODELS };
   // With web-app accounts on, admin-token changes are audited too (actor 'admin_token').
   const adminAudit = config.FIREBASE_PROJECT_ID && options.accounts ? auditSink(options.accounts.store, logger) : null;
+  const chatDeps: ChatDeps = {
+    authenticator,
+    registry,
+    adapters: createAdapters(agent),
+    breaker,
+    retry: {
+      maxRetries: config.RETRY_MAX_RETRIES,
+      baseDelayMs: config.RETRY_BASE_DELAY_MS,
+      maxDelayMs: config.RETRY_MAX_DELAY_MS,
+      retryAfterMaxMs: config.RETRY_AFTER_MAX_MS,
+    },
+    timeouts: {
+      attemptMs: config.PROVIDER_TIMEOUT_MS,
+      ttftMs: config.STREAM_TTFT_TIMEOUT_MS,
+      idleMs: config.STREAM_IDLE_TIMEOUT_MS,
+      heartbeatMs: config.STREAM_HEARTBEAT_MS,
+      requestMs: config.REQUEST_TIMEOUT_MS,
+    },
+    random: options.random,
+    streams: options.streams,
+    accounting: { admission, prices, usage },
+    cache,
+    pii: { enabled: config.PII_ENABLED, detectors: config.PII_DETECTORS },
+    routing: { tiers: routingTiers, classifier: new HeuristicClassifier() },
+    logPrompts: config.DEBUG_LOG_PROMPTS,
+  };
   const routes = [
-    chatRouter({
-      authenticator,
-      registry,
-      adapters: createAdapters(agent),
-      breaker,
-      retry: {
-        maxRetries: config.RETRY_MAX_RETRIES,
-        baseDelayMs: config.RETRY_BASE_DELAY_MS,
-        maxDelayMs: config.RETRY_MAX_DELAY_MS,
-        retryAfterMaxMs: config.RETRY_AFTER_MAX_MS,
-      },
-      timeouts: {
-        attemptMs: config.PROVIDER_TIMEOUT_MS,
-        ttftMs: config.STREAM_TTFT_TIMEOUT_MS,
-        idleMs: config.STREAM_IDLE_TIMEOUT_MS,
-        heartbeatMs: config.STREAM_HEARTBEAT_MS,
-        requestMs: config.REQUEST_TIMEOUT_MS,
-      },
-      random: options.random,
-      streams: options.streams,
-      accounting: { admission, prices, usage },
-      cache,
-      pii: { enabled: config.PII_ENABLED, detectors: config.PII_DETECTORS },
-      routing: { tiers: routingTiers, classifier: new HeuristicClassifier() },
-      logPrompts: config.DEBUG_LOG_PROMPTS,
-    }),
+    chatRouter(chatDeps),
     embeddingsRouter({
       authenticator,
       registry,
@@ -277,7 +277,6 @@ export function createGateway(config: GatewayConfig, store: Store, keyCache: Key
       accounting: { admission, prices, usage },
       pii: { enabled: config.PII_ENABLED, detectors: config.PII_DETECTORS },
     }),
-    dashboardRouter(),
     modelsRouter({ authenticator, registry, routingConfigured: isRoutingConfigured(routingTiers) }),
     adminRouter({
       adminToken: config.ADMIN_TOKEN,
@@ -313,6 +312,9 @@ export function createGateway(config: GatewayConfig, store: Store, keyCache: Key
         webOrigins: config.WEB_ORIGINS,
         authRatePerMinute: config.AUTH_RATE_LIMIT_PER_MINUTE,
         invitesPerHour: config.INVITES_PER_HOUR,
+        chat: chatHandler(chatDeps),
+        routingConfigured: isRoutingConfigured(routingTiers),
+        catalog: catalog({ store, registry, prices, stats: backends.stats ?? null, now: options.now }),
         now: options.now,
       }),
     );

@@ -17,13 +17,13 @@
  * one usage event for ClickHouse.
  */
 import { randomUUID } from 'node:crypto';
-import type { Request, Response } from 'express';
+import type { Request, RequestHandler, Response } from 'express';
 import { Router } from 'express';
 import type { Admission, Ticket } from '../accounting/admission.js';
 import { costMicros, microsToUsd, type PriceBook } from '../accounting/pricing.js';
 import { countTextTokens } from '../accounting/tokens.js';
 import type { UsageBuffer } from '../accounting/usageBuffer.js';
-import type { UsageStatus } from '../accounting/usageEvent.js';
+import type { UsageEvent, UsageStatus } from '../accounting/usageEvent.js';
 import type { AuthContext, Authenticator } from '../auth/authenticator.js';
 import type { CacheLookup, CacheService } from '../cache/cacheService.js';
 import type { CacheEntry } from '../cache/exactCache.js';
@@ -103,6 +103,25 @@ const shuttingDown = () =>
  * Facts about one request. finish() runs once: it logs, settles the admission ticket and queues
  * the usage event. Never holds prompts or keys, and never throws.
  */
+/**
+ * The web-app playground (Phase 9) runs this same handler and wants to show what happened. For
+ * a request registered here, a streamed response ends with one `event: tokenguard` SSE event
+ * (before [DONE]) holding the redacted messages the provider saw and the request's usage event.
+ * Nothing is registered for /v1 traffic, which is unchanged.
+ */
+export interface ChatInspection {
+  /** The messages after PII redaction: exactly what was sent to the provider and the cache. */
+  messages: ChatRequest['messages'];
+  event: UsageEvent | null;
+  routes: RouteLog[];
+  route: { tier: string; reason: string; planned_tier: string; skipped: string[] } | null;
+}
+const inspected = new WeakMap<Request, { messages: ChatRequest['messages'] | null }>();
+/** Marks a request for inspection (see ChatInspection). */
+export function inspectChat(req: Request): void {
+  inspected.set(req, { messages: null });
+}
+
 class Outcome {
   provider: string | null = null;
   upstreamModel: string | null = null;
@@ -137,6 +156,8 @@ class Outcome {
   }
   private done = false;
   private readonly started = Date.now();
+  /** The usage event this request recorded (set by finish). */
+  event: UsageEvent | null = null;
 
   constructor(
     private readonly req: Request,
@@ -263,7 +284,7 @@ class Outcome {
 
     if (this.ticket) await (tokens === 0 ? this.ticket.release() : this.ticket.settle(tokens, cost));
 
-    this.accounting.usage.add({
+    this.event = {
       timestamp: new Date(this.started).toISOString(),
       request_id: this.req.requestId,
       tenant_id: this.auth.tenantId,
@@ -291,7 +312,8 @@ class Outcome {
       fallback: this.fallback,
       stream: this.stream,
       pii_counts: this.pii?.countsForUsage() ?? {},
-    });
+    };
+    this.accounting.usage.add(this.event);
   }
 }
 
@@ -357,14 +379,35 @@ function midStreamError(err: ProviderError): ApiError {
   );
 }
 
+/** POST /v1/chat/completions for API keys. */
 export function chatRouter(deps: ChatDeps): Router {
-  const router = Router();
+  return Router().post('/v1/chat/completions', requireApiKey(deps.authenticator), chatHandler(deps));
+}
+
+/** The chat completion handler. It expects `req.auth` to be set (by requireApiKey, or by the playground). */
+export function chatHandler(deps: ChatDeps): RequestHandler {
   const { timeouts } = deps;
 
-  router.post(
-    '/v1/chat/completions',
-    requireApiKey(deps.authenticator),
-    asyncHandler(async (req, res) => {
+  /**
+   * For an inspected request: record the outcome now, then send it as the `tokenguard` event, so
+   * it arrives before [DONE] (or the error event). A no-op for every other request.
+   */
+  async function sendInspection(req: Request, writer: SseWriter, outcome: Outcome, status: UsageStatus, errorCode: string | null = null): Promise<void> {
+    const inspection = inspected.get(req);
+    if (!inspection || writer.closed) return;
+    await outcome.finish(status, errorCode);
+    const plan = outcome.plan;
+    const tier = outcome.routeTier;
+    const body: ChatInspection = {
+      messages: inspection.messages ?? [],
+      event: outcome.event,
+      routes: outcome.routes,
+      route: plan && tier ? { tier, reason: plan.decision.reason, planned_tier: plan.plannedTier, skipped: plan.skipped } : null,
+    };
+    await writer.event('tokenguard', body);
+  }
+
+  const handle = asyncHandler(async (req, res) => {
       const auth = getAuth(req);
       const parsed = parseChatRequest(req.body);
 
@@ -373,6 +416,8 @@ export function chatRouter(deps: ChatDeps): Router {
         piiTypesFor({ tenantEnabled: auth.tenantPiiEnabled, tenantDetectors: auth.tenantPiiDetectors, defaultEnabled: deps.pii.enabled, defaultDetectors: deps.pii.detectors }),
       );
       const request = redactChatRequest(parsed, pii);
+      const inspection = inspected.get(req);
+      if (inspection) inspection.messages = request.messages;
       if (deps.logPrompts) req.log.debug({ messages: request.messages }, 'chat request (PII-redacted)');
 
       // Capability and context checks happen before any provider is called.
@@ -496,8 +541,7 @@ export function chatRouter(deps: ChatDeps): Router {
         // Unexpected errors still settle the reservation and record the request.
         if (!outcome.finished) await outcome.finish('error', 'internal_error');
       }
-    }),
-  );
+  });
 
   /** Answers from the cache: JSON, or the cached answer replayed as SSE chunks. */
   async function serveFromCache(res: Response, request: ChatRequest, entry: CacheEntry, outcome: Outcome): Promise<void> {
@@ -523,6 +567,7 @@ export function chatRouter(deps: ChatDeps): Router {
       await outcome.finish('client_cancelled', 'client_cancelled');
       return;
     }
+    await sendInspection(res.req, writer, outcome, 'ok');
     await outcome.external(writer.done());
     await outcome.finish('ok');
   }
@@ -646,6 +691,7 @@ export function chatRouter(deps: ChatDeps): Router {
         res.status(error.status).set({ Connection: 'close', 'Retry-After': '1' }).json(error.toBody());
         return;
       }
+      if (writer.committed && !err.cancelled) await sendInspection(req, writer, outcome, 'error', err.apiError.code);
       await outcome.finish(err.cancelled ? 'client_cancelled' : 'error', err.apiError.code);
       if (err.cancelled) return writer.end();
       if (!writer.committed) throw err.apiError; // nothing sent yet: a normal JSON error
@@ -685,6 +731,7 @@ export function chatRouter(deps: ChatDeps): Router {
         chunk = next.value;
       }
       await releaseHeld();
+      await sendInspection(req, writer, outcome, 'ok');
       await outcome.external(writer.done());
       await outcome.finish('ok');
     } catch (raw) {
@@ -705,8 +752,9 @@ export function chatRouter(deps: ChatDeps): Router {
       if (raw.kind !== 'aborted' && raw.timeoutPhase !== 'request') deps.breaker.failure({ key: result.target.circuitKey, probe: false });
       req.log.warn({ provider: raw.provider, kind: raw.kind, status: raw.status, timeoutPhase: raw.timeoutPhase }, 'provider failed mid-stream');
       const apiError = midStreamError(raw);
-      await outcome.finish('upstream_failed_midstream', apiError.code);
       await releaseHeld().catch(() => undefined);
+      await sendInspection(req, writer, outcome, 'upstream_failed_midstream', apiError.code);
+      await outcome.finish('upstream_failed_midstream', apiError.code);
       await writer.fail(apiError);
     } finally {
       writer.stopHeartbeat();
@@ -714,5 +762,5 @@ export function chatRouter(deps: ChatDeps): Router {
     }
   }
 
-  return router;
+  return handle;
 }

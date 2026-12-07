@@ -7,7 +7,7 @@
  * - latency and overhead percentiles: successful requests only, nearest-rank like
  *   ClickHouse quantileExact (sorted[floor(q * n)]).
  */
-import type { UsageEvent } from './usageEvent.js';
+import type { CacheStatus, UsageEvent, UsageStatus } from './usageEvent.js';
 
 export interface StatsQuery {
   /** Unix ms, inclusive. */
@@ -60,6 +60,78 @@ export interface UsageStats {
 
 export interface StatsSource {
   stats(query: StatsQuery): Promise<UsageStats>;
+  /** One tenant's usage events, newest first, filtered and paged (usage logs page). */
+  logs(query: UsageLogQuery): Promise<UsageLogPage>;
+}
+
+/** Position in the log: rows strictly older than this (timestamp, then request id) come next. */
+export interface UsageLogCursor {
+  timestamp: number;
+  requestId: string;
+}
+
+export interface UsageLogQuery {
+  tenantId: string;
+  /** Unix ms, [from, to). */
+  from: number;
+  to: number;
+  /** Empty = every status. */
+  statuses: UsageStatus[];
+  model: string | null;
+  provider: string | null;
+  keyId: string | null;
+  cacheStatus: CacheStatus | null;
+  before: UsageLogCursor | null;
+  limit: number;
+}
+
+export interface UsageLogPage {
+  rows: UsageEvent[];
+  /** Cursor for the next (older) page, or null when this is the last one. */
+  next: UsageLogCursor | null;
+}
+
+export const MAX_LOG_PAGE = 200;
+
+export function encodeLogCursor(c: UsageLogCursor): string {
+  return Buffer.from(JSON.stringify([c.timestamp, c.requestId])).toString('base64url');
+}
+
+/** Decodes a cursor from a query string; null if it is malformed. */
+export function decodeLogCursor(raw: string): UsageLogCursor | null {
+  try {
+    const v: unknown = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'));
+    if (Array.isArray(v) && v.length === 2 && Number.isSafeInteger(v[0]) && typeof v[1] === 'string' && v[1].length <= 128) return { timestamp: v[0] as number, requestId: v[1] };
+  } catch {
+    // fall through
+  }
+  return null;
+}
+
+/** Newest first: by timestamp, then request id, both descending. */
+function olderFirst(a: UsageEvent, b: UsageEvent): number {
+  const t = Date.parse(b.timestamp) - Date.parse(a.timestamp);
+  return t !== 0 ? t : a.request_id < b.request_id ? 1 : a.request_id > b.request_id ? -1 : 0;
+}
+
+/** The in-memory implementation of StatsSource.logs (and the reference for ClickHouse). */
+export function filterLogs(events: UsageEvent[], q: UsageLogQuery): UsageLogPage {
+  const matching = events
+    .filter((e) => {
+      const ts = Date.parse(e.timestamp);
+      if (e.tenant_id !== q.tenantId || ts < q.from || ts >= q.to) return false;
+      if (q.statuses.length > 0 && !q.statuses.includes(e.status)) return false;
+      if (q.model !== null && e.requested_model !== q.model) return false;
+      if (q.provider !== null && e.provider !== q.provider) return false;
+      if (q.keyId !== null && e.key_id !== q.keyId) return false;
+      if (q.cacheStatus !== null && e.cache_status !== q.cacheStatus) return false;
+      if (q.before && (ts > q.before.timestamp || (ts === q.before.timestamp && e.request_id >= q.before.requestId))) return false;
+      return true;
+    })
+    .sort(olderFirst);
+  const rows = matching.slice(0, q.limit);
+  const last = rows.at(-1);
+  return { rows, next: matching.length > q.limit && last ? { timestamp: Date.parse(last.timestamp), requestId: last.request_id } : null };
 }
 
 export const ERROR_STATUSES = ['error', 'upstream_failed_midstream', 'server_shutdown'] as const;

@@ -1,0 +1,111 @@
+"use client";
+import type { ReactNode } from "react";
+import { TimeChart } from "@/components/app/charts";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { compact, ms, num, pct, usd } from "@/lib/format";
+import type { UsageStats } from "@/lib/types";
+
+export function Tile({ label, value, hint }: { label: string; value: string; hint?: string }) {
+  return (
+    <Card className="gap-1 py-4">
+      <CardContent className="px-4">
+        <p className="text-sm text-muted-foreground">{label}</p>
+        <p className="mt-1 text-2xl font-semibold tabular-nums">{value}</p>
+        {hint ? <p className="mt-0.5 text-xs text-muted-foreground">{hint}</p> : null}
+      </CardContent>
+    </Card>
+  );
+}
+
+/** Tiles, time charts, errors by provider and top models: the org overview and platform usage. */
+export function StatsView({ s, extraTile, empty }: { s: UsageStats & { bucket_seconds: number }; extraTile?: ReactNode; empty: ReactNode }) {
+  return (
+    <div className="space-y-6">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <Tile label="Spend" value={usd(s.totals.cost_usd)} hint={`${num(s.totals.requests)} requests`} />
+        <Tile label="Saved by the cache" value={usd(s.totals.cost_saved_usd)} hint={`${num(s.totals.cache_hits_exact + s.totals.cache_hits_semantic)} answers from cache`} />
+        <Tile label="Cache hit rate" value={pct(s.totals.cache_hit_rate)} hint={`${num(s.totals.cache_hits_semantic)} semantic`} />
+        <Tile label="Latency p95" value={ms(s.latency_ms.p95)} hint={`p50 ${ms(s.latency_ms.p50)} · gateway overhead p95 ${ms(s.overhead_ms.p95)}`} />
+        <Tile label="Error rate" value={pct(s.totals.error_rate)} hint={`${num(s.totals.errors)} errors · ${num(s.totals.rejected)} rejected by limits`} />
+        {extraTile}
+      </div>
+      {s.totals.requests === 0 ? (
+        empty
+      ) : (
+        <>
+          <div className="grid gap-4 lg:grid-cols-2">
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">Requests</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <TimeChart label="Requests" data={s.timeline.map((p) => ({ start: p.start, value: p.requests }))} format={compact} bucketSeconds={s.bucket_seconds} />
+              </CardContent>
+            </Card>
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">Spend</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <TimeChart label="Spend" data={s.timeline.map((p) => ({ start: p.start, value: p.cost_usd }))} format={(n) => usd(n)} bucketSeconds={s.bucket_seconds} color="var(--chart-2)" />
+              </CardContent>
+            </Card>
+          </div>
+          <div className="grid gap-4 lg:grid-cols-2">
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">Errors by provider</CardTitle>
+              </CardHeader>
+              <CardContent>
+                {s.providers.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">No provider calls in this period.</p>
+                ) : (
+                  <ul className="space-y-3">
+                    {s.providers.map((p) => (
+                      <li key={p.provider}>
+                        <div className="flex justify-between text-sm">
+                          <span className="font-medium">{p.provider}</span>
+                          <span className="tabular-nums text-muted-foreground">
+                            {pct(p.error_rate)} of {num(p.requests)}
+                          </span>
+                        </div>
+                        <div className="mt-1 h-2 rounded-full bg-muted" aria-hidden>
+                          <div className="h-2 rounded-full bg-destructive" style={{ width: `${Math.min(100, p.error_rate * 100)}%` }} />
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </CardContent>
+            </Card>
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">Top models by spend</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <table className="w-full text-sm">
+                  <thead className="text-left text-muted-foreground">
+                    <tr>
+                      <th className="pb-2 font-normal">Model</th>
+                      <th className="pb-2 text-right font-normal">Requests</th>
+                      <th className="pb-2 text-right font-normal">Spend</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {s.models.map((m) => (
+                      <tr key={m.model} className="border-t">
+                        <td className="py-1.5 font-mono text-xs">{m.model}</td>
+                        <td className="py-1.5 text-right tabular-nums">{num(m.requests)}</td>
+                        <td className="py-1.5 text-right tabular-nums">{usd(m.cost_usd)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </CardContent>
+            </Card>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

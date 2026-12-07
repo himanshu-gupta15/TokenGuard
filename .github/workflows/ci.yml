@@ -70,9 +70,46 @@ jobs:
       # FIREBASE_AUTH_EMULATOR_HOST for the tests and stops it afterwards. Never real Firebase.
       - run: npm run test:db:emulated
 
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            web/package-lock.json
+      # The root packages run the e2e backend: the gateway on memory stores (npm run dev:memory),
+      # the mock provider and the Firebase Auth Emulator. Never real Firebase or real providers.
+      - run: npm ci
+      - run: npm ci
+        working-directory: web
+      - run: npm run lint
+        working-directory: web
+      - run: npm run typecheck
+        working-directory: web
+      - run: npm test
+        working-directory: web
+      - run: npx playwright install --with-deps chromium
+        working-directory: web
+      # Builds the app with the emulator settings, starts everything and runs the browser tests.
+      - run: npm run e2e
+        working-directory: web
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: |
+            web/playwright-report
+            web/test-results
+          retention-days: 7
+
   docker:
     runs-on: ubuntu-latest
-    needs: [check, db]
+    needs: [check, db, web]
     steps:
       - uses: actions/checkout@v5
       - run: docker build -t tokenguard .
+      - run: docker build -t tokenguard-web web

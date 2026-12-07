@@ -1,5 +1,5 @@
 import type { BudgetScopeKind } from '../accounting/budget.js';
-import { computeStats, type StatsQuery, type StatsSource, type UsageStats } from '../accounting/stats.js';
+import { computeStats, filterLogs, type StatsQuery, type StatsSource, type UsageLogPage, type UsageLogQuery, type UsageStats } from '../accounting/stats.js';
 import type { UsageBatch, UsageEvent } from '../accounting/usageEvent.js';
 import type { SpendSource, UsageSink } from './clickhouse.js';
 
@@ -36,5 +36,10 @@ export class MemoryUsageStore implements UsageSink, SpendSource, StatsSource {
   async stats(query: StatsQuery): Promise<UsageStats> {
     if (this.failing) throw new Error('connect ECONNREFUSED (memory usage store failing)');
     return computeStats(this.events, query);
+  }
+
+  async logs(query: UsageLogQuery): Promise<UsageLogPage> {
+    if (this.failing) throw new Error('connect ECONNREFUSED (memory usage store failing)');
+    return filterLogs(this.events, query);
   }
 }

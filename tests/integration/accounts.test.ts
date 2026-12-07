@@ -281,6 +281,15 @@ describe('email verification', () => {
   });
 });
 
+it('GET /me picks up an email verified after sign-in', async () => {
+  const b = await gw.login('late', { emailVerified: false });
+  expect((await b.get('/api/app/me')).body.user.email_verified).toBe(false);
+  const fake = gw.identity.users.get('late');
+  if (fake) fake.emailVerified = true;
+  expect((await b.get('/api/app/me')).body.user.email_verified).toBe(true);
+  expect((await gw.accounts.getUserByUid('late'))?.emailVerified).toBe(true);
+});
+
 describe('invites', () => {
   it('single use, hashed token in the link fragment, must match the invited email', async () => {
     const owner = await gw.login('yan');

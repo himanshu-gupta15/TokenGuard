@@ -64,6 +64,11 @@ export class SseWriter {
     return this.write(`data: ${text}\n\n`);
   }
 
+  /** Writes one named event (`event: name`). OpenAI clients ignore events they do not know. */
+  event(name: string, payload: object): Promise<void> {
+    return this.write(`event: ${name}\ndata: ${JSON.stringify(payload)}\n\n`);
+  }
+
   /** Reports a failure inside the stream (OpenAI-style error object), then [DONE]. */
   async fail(error: ApiError): Promise<void> {
     await this.data(error.toBody());

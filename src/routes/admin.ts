@@ -193,9 +193,108 @@ const modelBody = z.object({
 });
 const MODEL_ID = /^[A-Za-z0-9._:/-]{1,128}$/;
 
+export interface CatalogDeps {
+  store: Store;
+  registry: ProviderRegistry;
+  prices: PriceBook;
+  stats: StatsSource | null;
+  now?: () => number;
+}
+
+/**
+ * Platform-wide operations shared by the admin-token API (/admin) and the web app's super-admin
+ * API (/api/super): models and their route chains, the price table, and platform statistics.
+ * Inputs are raw request values; failures are ApiErrors.
+ */
+export function catalog(deps: CatalogDeps) {
+  const now = () => (deps.now ?? Date.now)();
+  return {
+    async stats(rawQuery: unknown) {
+      const query = parse(statsQuerySchema, rawQuery);
+      const to = query.to ?? now();
+      const from = query.from ?? to - 24 * 3600_000;
+      if (from >= to) throw errors.badRequest("'from' must be before 'to'.", 'invalid_request', 'from');
+      if (to - from > MAX_RANGE_MS) throw errors.badRequest('The time range can be at most 92 days.', 'invalid_request', 'from');
+      const tenantId = query.tenant_id ?? null;
+      if (tenantId !== null && !(await deps.store.getTenant(tenantId))) throw notFound('tenant');
+      if (!deps.stats) throw statsUnavailable();
+      const bucketSeconds = pickBucketSeconds(to - from);
+      let stats;
+      try {
+        stats = await deps.stats.stats({ from, to, tenantId, bucketSeconds });
+      } catch {
+        throw statsUnavailable();
+      }
+      return { from: new Date(from).toISOString(), to: new Date(to).toISOString(), tenant_id: tenantId, bucket_seconds: bucketSeconds, ...stats };
+    },
+
+    async listPrices(provider: unknown, model: unknown) {
+      const p = typeof provider === 'string' ? provider : undefined;
+      const m = typeof model === 'string' ? model : undefined;
+      const rows = (await deps.store.listModelPrices()).filter((r) => (p === undefined || r.provider === p) && (m === undefined || r.upstreamModel === m));
+      return rows.map(priceJson);
+    },
+
+    async addPrice(rawBody: unknown) {
+      const body = parse(priceBody, rawBody);
+      const at = now();
+      const effectiveFrom = body.effective_from ? new Date(body.effective_from) : new Date(at);
+      if (effectiveFrom.getTime() < at - PRICE_BACKDATE_TOLERANCE_MS) {
+        throw errors.badRequest('effective_from cannot be in the past: prices are append-only so recorded costs never change.', 'invalid_request', 'effective_from');
+      }
+      try {
+        const price = await deps.store.addModelPrice({
+          provider: body.provider,
+          upstreamModel: body.upstream_model,
+          inputPerMTok: body.input_per_mtok,
+          outputPerMTok: body.output_per_mtok,
+          effectiveFrom,
+        });
+        deps.prices.invalidate();
+        return price;
+      } catch (err) {
+        if (err instanceof ConflictError) {
+          throw new ApiError(409, 'A price for this model with the same effective_from already exists.', 'invalid_request_error', 'price_exists', 'effective_from');
+        }
+        throw err;
+      }
+    },
+
+    async listModels() {
+      return (await deps.store.listModels()).map(modelJson);
+    },
+
+    async putModel(id: string, rawBody: unknown) {
+      if (!MODEL_ID.test(id) || id === 'auto') {
+        throw errors.badRequest("Model ids are 1-128 chars of [A-Za-z0-9._:/-] and cannot be 'auto'.", 'invalid_request', 'id');
+      }
+      const body = parse(modelBody, rawBody);
+      const model = await deps.store.upsertModel({
+        id,
+        enabled: body.enabled,
+        routes: body.routes.map((r) => ({
+          provider: r.provider,
+          upstreamModel: r.upstream_model,
+          contextWindow: r.context_window,
+          maxOutputTokens: r.max_output_tokens,
+          supportsTools: r.supports_tools,
+          supportsVision: r.supports_vision,
+          supportsJsonMode: r.supports_json_mode,
+        })),
+      });
+      deps.registry.invalidate();
+      return model;
+    },
+  };
+}
+
+export type Catalog = ReturnType<typeof catalog>;
+export { priceJson, modelJson };
+
 export function adminRouter(deps: AdminDeps): Router {
   const router = Router();
   router.use('/admin', requireAdmin(deps.adminToken));
+  const ops = catalog(deps);
   const audit = async (req: Request, entry: Omit<AuditEntry, 'actor' | 'ip'>) => {
     if (deps.audit) await deps.audit({ ...entry, actor: { type: 'admin_token' }, ip: req.ip ?? null });
   };
@@ -364,24 +463,9 @@ export function adminRouter(deps: AdminDeps): Router {
   router.get(
     '/admin/stats',
     asyncHandler(async (req, res) => {
-      const query = parse(statsQuerySchema, req.query);
-      const now = (deps.now ?? Date.now)();
-      const to = query.to ?? now;
-      const from = query.from ?? to - 24 * 3600_000;
-      if (from >= to) throw errors.badRequest("'from' must be before 'to'.", 'invalid_request', 'from');
-      if (to - from > MAX_RANGE_MS) throw errors.badRequest('The time range can be at most 92 days.', 'invalid_request', 'from');
-      const tenantId = query.tenant_id ?? null;
-      if (tenantId !== null && !(await deps.store.getTenant(tenantId))) throw notFound('tenant');
-      if (!deps.stats) throw statsUnavailable();
-      const bucketSeconds = pickBucketSeconds(to - from);
-      let stats;
-      try {
-        stats = await deps.stats.stats({ from, to, tenantId, bucketSeconds });
-      } catch {
-        throw statsUnavailable();
-      }
+      const stats = await ops.stats(req.query);
       res.set('cache-control', 'no-store');
-      res.json({ from: new Date(from).toISOString(), to: new Date(to).toISOString(), tenant_id: tenantId, bucket_seconds: bucketSeconds, ...stats });
+      res.json(stats);
     }),
   );
 
@@ -403,41 +487,16 @@ export function adminRouter(deps: AdminDeps): Router {
   router.post(
     '/admin/prices',
     asyncHandler(async (req, res) => {
-      const body = parse(priceBody, req.body);
-      const now = (deps.now ?? Date.now)();
-      const effectiveFrom = body.effective_from ? new Date(body.effective_from) : new Date(now);
-      if (effectiveFrom.getTime() < now - PRICE_BACKDATE_TOLERANCE_MS) {
-        throw errors.badRequest('effective_from cannot be in the past: prices are append-only so recorded costs never change.', 'invalid_request', 'effective_from');
-      }
-      try {
-        const price = await deps.store.addModelPrice({
-          provider: body.provider,
-          upstreamModel: body.upstream_model,
-          inputPerMTok: body.input_per_mtok,
-          outputPerMTok: body.output_per_mtok,
-          effectiveFrom,
-        });
-        deps.prices.invalidate();
-        await audit(req, { tenantId: null, action: 'price.add', targetType: 'model_price', targetId: `${price.provider}/${price.upstreamModel}`, metadata: { input_per_mtok: price.inputPerMTok, output_per_mtok: price.outputPerMTok } });
-        res.status(201).json(priceJson(price));
-      } catch (err) {
-        if (err instanceof ConflictError) {
-          throw new ApiError(409, 'A price for this model with the same effective_from already exists.', 'invalid_request_error', 'price_exists', 'effective_from');
-        }
-        throw err;
-      }
+      const price = await ops.addPrice(req.body);
+      await audit(req, { tenantId: null, action: 'price.add', targetType: 'model_price', targetId: `${price.provider}/${price.upstreamModel}`, metadata: { input_per_mtok: price.inputPerMTok, output_per_mtok: price.outputPerMTok } });
+      res.status(201).json(priceJson(price));
     }),
   );
 
   router.get(
     '/admin/prices',
     asyncHandler(async (req, res) => {
-      const provider = typeof req.query.provider === 'string' ? req.query.provider : undefined;
-      const model = typeof req.query.upstream_model === 'string' ? req.query.upstream_model : undefined;
-      const rows = (await deps.store.listModelPrices()).filter(
-        (p) => (provider === undefined || p.provider === provider) && (model === undefined || p.upstreamModel === model),
-      );
-      res.json({ object: 'list', data: rows.map(priceJson) });
+      res.json({ object: 'list', data: await ops.listPrices(req.query.provider, req.query.upstream_model) });
     }),
   );
 
@@ -474,7 +533,7 @@ export function adminRouter(deps: AdminDeps): Router {
   router.get(
     '/admin/models',
     asyncHandler(async (_req, res) => {
-      res.json({ object: 'list', data: (await deps.store.listModels()).map(modelJson) });
+      res.json({ object: 'list', data: await ops.listModels() });
     }),
   );
 
@@ -483,24 +542,7 @@ export function adminRouter(deps: AdminDeps): Router {
     /^\/admin\/models\/(.+)$/,
     asyncHandler(async (req, res) => {
       const id = (req.params as Record<string, string | undefined>)[0] ?? '';
-      if (!MODEL_ID.test(id) || id === 'auto') {
-        throw errors.badRequest("Model ids are 1-128 chars of [A-Za-z0-9._:/-] and cannot be 'auto'.", 'invalid_request', 'id');
-      }
-      const body = parse(modelBody, req.body);
-      const model = await deps.store.upsertModel({
-        id,
-        enabled: body.enabled,
-        routes: body.routes.map((r) => ({
-          provider: r.provider,
-          upstreamModel: r.upstream_model,
-          contextWindow: r.context_window,
-          maxOutputTokens: r.max_output_tokens,
-          supportsTools: r.supports_tools,
-          supportsVision: r.supports_vision,
-          supportsJsonMode: r.supports_json_mode,
-        })),
-      });
-      deps.registry.invalidate();
+      const model = await ops.putModel(id, req.body);
       await audit(req, { tenantId: null, action: 'model.upsert', targetType: 'model', targetId: model.id, metadata: { enabled: model.enabled, routes: model.routes.length } });
       res.json(modelJson(model));
     }),

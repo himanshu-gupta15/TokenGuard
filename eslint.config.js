@@ -3,7 +3,8 @@ import { defineConfig } from 'eslint/config';
 import tseslint from 'typescript-eslint';
 
 export default defineConfig(
-  { ignores: ['dist/**', 'coverage/**', 'node_modules/**', 'src/generated/**'] },
+  // web/ is the Next.js app, with its own lint config.
+  { ignores: ['dist/**', 'coverage/**', 'node_modules/**', 'src/generated/**', 'web/**'] },
   js.configs.recommended,
   tseslint.configs.recommended,
   {
@@ -11,16 +12,6 @@ export default defineConfig(
       '@typescript-eslint/no-explicit-any': 'error',
       '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],
       'no-console': 'error',
-    },
-  },
-  {
-    // The dashboard's browser script (plain JS, served as is).
-    files: ['public/**/*.js'],
-    languageOptions: {
-      sourceType: 'script',
-      globals: Object.fromEntries(
-        ['document', 'window', 'sessionStorage', 'fetch', 'URLSearchParams', 'Intl', 'console'].map((name) => [name, 'readonly']),
-      ),
     },
   },
   {

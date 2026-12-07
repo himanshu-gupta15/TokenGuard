@@ -59,6 +59,11 @@ export class ProviderRegistry {
     return this.baseUrls[provider] !== undefined;
   }
 
+  /** The provider's API base URL, if it is configured. */
+  baseUrlOf(provider: ProviderName): string | undefined {
+    return this.baseUrls[provider];
+  }
+
   async getModel(id: string): Promise<ModelRecord | null> {
     const model = (await this.load()).models.get(id);
     return model?.enabled ? model : null;

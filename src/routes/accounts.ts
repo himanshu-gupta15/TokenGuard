@@ -15,7 +15,8 @@ import { z } from 'zod';
 import { budgetMonth, monthRange, type BudgetStore } from '../accounting/budget.js';
 import { microsToUsd } from '../accounting/pricing.js';
 import type { RateLimiter } from '../accounting/rateLimiter.js';
-import { MAX_RANGE_MS, pickBucketSeconds, type StatsSource } from '../accounting/stats.js';
+import { decodeLogCursor, encodeLogCursor, ERROR_STATUSES, MAX_LOG_PAGE, MAX_RANGE_MS, pickBucketSeconds, type StatsSource } from '../accounting/stats.js';
+import type { UsageStatus } from '../accounting/usageEvent.js';
 import { auditSink } from '../accounts/audit.js';
 import { IdentityError, type Identity } from '../accounts/identity.js';
 import {
@@ -36,12 +37,14 @@ import type { CacheService } from '../cache/cacheService.js';
 import { generateApiKey } from '../crypto/apiKeys.js';
 import { credentialContext, type SecretBox } from '../crypto/secretBox.js';
 import type { SpendSource } from '../db/clickhouse.js';
-import { PROVIDERS, type ApiKeyRecord, type Store, type Tenant } from '../db/store.js';
+import { PROVIDERS, type ApiKeyRecord, type ProviderName, type Store, type Tenant } from '../db/store.js';
 import { ApiError, errors } from '../errors.js';
 import type { Logger } from '../logger.js';
 import { asyncHandler } from '../middleware/asyncHandler.js';
+import { checkProviderKey } from '../providers/keyCheck.js';
 import type { ProviderRegistry } from '../providers/registry.js';
-import { createKeyBody, keyJson, keyLimitsBody, parse, usd } from './admin.js';
+import { createKeyBody, keyJson, keyLimitsBody, modelJson, parse, priceJson, usd, type Catalog } from './admin.js';
+import { inspectChat } from './chat.js';
 
 /** Sends invitation emails. Without one, the inviter gets the link to share. */
 export interface InviteMailer {
@@ -65,6 +68,12 @@ export interface AccountsDeps {
   authRatePerMinute: number;
   invitesPerHour: number;
   mailer?: InviteMailer | null;
+  /** The chat completion handler (routes/chat.ts), run by the playground. */
+  chat: RequestHandler;
+  /** Models, prices and platform stats (routes/admin.ts), for the super-admin pages. */
+  catalog: Catalog;
+  /** Whether model "auto" (cost-aware routing) is configured. */
+  routingConfigured: boolean;
   now?: () => number;
 }
 
@@ -136,6 +145,25 @@ const providerKeyBody = z.object({ api_key: z.string().trim().min(8).max(4096) }
 const statsQuery = z.object({ range: z.enum(['24h', '7d', '30d']).default('24h') });
 const RANGES: Record<'24h' | '7d' | '30d', number> = { '24h': 24 * 3600_000, '7d': 7 * 24 * 3600_000, '30d': 30 * 24 * 3600_000 };
 
+/** Status filters of the usage logs page, as groups of usage statuses. */
+const USAGE_STATUS_FILTERS: Record<'ok' | 'errors' | 'rejected' | 'cancelled', UsageStatus[]> = {
+  ok: ['ok'],
+  errors: [...ERROR_STATUSES],
+  rejected: ['rejected'],
+  cancelled: ['client_cancelled'],
+};
+const shortText = z.string().trim().min(1).max(200);
+const usageQuery = z.object({
+  range: z.enum(['24h', '7d', '30d']).default('24h'),
+  status: z.enum(['ok', 'errors', 'rejected', 'cancelled']).optional(),
+  model: shortText.optional(),
+  provider: shortText.optional(),
+  key_id: shortText.optional(),
+  cache: z.enum(['hit-exact', 'hit-semantic', 'miss', 'bypass', 'none']).optional(),
+  cursor: z.string().max(400).optional(),
+  limit: z.coerce.number().int().min(1).max(MAX_LOG_PAGE).default(50),
+});
+
 // ------------------------------------------------------------------ helpers
 
 export function accountsRouters(deps: AccountsDeps): Router[] {
@@ -204,14 +232,15 @@ export function accountsRouters(deps: AccountsDeps): Router[] {
     return key;
   };
 
-  const keySpend = async (keyId: string) => {
+  /** This month's spend of a key or an org: the live counter, else recorded usage, else null. */
+  const monthSpend = async (kind: 'key' | 'tenant', id: string) => {
     const month = budgetMonth(now());
     try {
-      const counter = await deps.budgets.get(month, { kind: 'key', id: keyId });
+      const counter = await deps.budgets.get(month, { kind, id });
       if (counter !== null) return microsToUsd(counter);
       if (deps.spend) {
         const { start, end } = monthRange(month);
-        return microsToUsd(await deps.spend.spendMicros('key', keyId, start, end));
+        return microsToUsd(await deps.spend.spendMicros(kind, id, start, end));
       }
     } catch {
       // spend unavailable: report null rather than a wrong number
@@ -287,10 +316,17 @@ export function accountsRouters(deps: AccountsDeps): Router[] {
     asyncHandler(async (req, res) => {
       const { user } = getAccount(req);
       let superAdmin = false;
+      // Read live: the super-admin claim, and a verification that happened after sign-in (the
+      // verify-email page polls this after the user clicks the link).
       try {
-        superAdmin = (await deps.identity.getUser(user.firebaseUid))?.superAdmin === true;
+        const live = await deps.identity.getUser(user.firebaseUid);
+        superAdmin = live?.superAdmin === true;
+        if (live?.emailVerified && !user.emailVerified) {
+          await deps.accounts.setEmailVerified(user.id, true);
+          user.emailVerified = true;
+        }
       } catch {
-        // identity unavailable: show the normal view
+        // identity unavailable: show what Postgres has
       }
       res.json({ user: userJson(user), super_admin: superAdmin, orgs: (await deps.accounts.listOrgs(user.id)).map(orgMembershipJson) });
     }),
@@ -514,7 +550,7 @@ export function accountsRouters(deps: AccountsDeps): Router[] {
     `${o}/keys`,
     asyncHandler(async (req, res) => {
       const keys = await deps.store.listApiKeys(org(req).tenantId);
-      const data = await Promise.all(keys.map(async (k) => ({ ...keyJson(k), created_by: k.createdByUserId, spent_usd_this_month: await keySpend(k.id) })));
+      const data = await Promise.all(keys.map(async (k) => ({ ...keyJson(k), created_by: k.createdByUserId, spent_usd_this_month: await monthSpend('key', k.id) })));
       res.json({ object: 'list', data });
     }),
   );
@@ -641,6 +677,63 @@ export function accountsRouters(deps: AccountsDeps): Router[] {
     }),
   );
 
+  // One read-only call with the stored key, so admins can see that it works.
+  app.post(
+    `${o}/provider-keys/:provider/test`,
+    asyncHandler(async (req, res) => {
+      need(req, 'ADMIN');
+      const provider = providerOf(req) as ProviderName;
+      const { tenantId } = org(req);
+      const credential = (await deps.store.listProviderCredentials()).find((c) => c.tenantId === tenantId && c.provider === provider);
+      if (!credential) throw apiErrors.notFound('provider key');
+      const baseUrl = deps.registry.baseUrlOf(provider);
+      if (!baseUrl) throw apiErrors.notFound('provider');
+      await limit(`keytest:${tenantId}`, 10, 60_000);
+      let apiKey: string;
+      try {
+        apiKey = deps.secretBox.open(credential, credentialContext(provider, tenantId));
+      } catch {
+        throw new ApiError(500, 'The stored key could not be read. Save it again.', 'server_error', 'provider_credential_invalid');
+      }
+      const result = await checkProviderKey(provider, baseUrl, apiKey);
+      res.json({ provider, status: result.status, http_status: result.httpStatus, latency_ms: result.latencyMs });
+    }),
+  );
+
+  // Usage logs: usage events only (ids, counts, costs), never prompts or answers.
+  app.get(
+    `${o}/usage`,
+    asyncHandler(async (req, res) => {
+      const q = parse(usageQuery, req.query);
+      if (!deps.stats) throw errors.unavailable('Usage logs are unavailable. Please retry.', 'stats_unavailable');
+      const before = q.cursor ? decodeLogCursor(q.cursor) : null;
+      if (q.cursor && !before) throw errors.badRequest('Invalid cursor.', 'invalid_request', 'cursor');
+      const to = now();
+      let page;
+      try {
+        page = await deps.stats.logs({
+          tenantId: org(req).tenantId,
+          from: to - RANGES[q.range],
+          to,
+          statuses: q.status ? USAGE_STATUS_FILTERS[q.status] : [],
+          model: q.model ?? null,
+          provider: q.provider ?? null,
+          keyId: q.key_id ?? null,
+          cacheStatus: q.cache ?? null,
+          before,
+          limit: q.limit,
+        });
+      } catch {
+        throw errors.unavailable('Usage logs are unavailable. Please retry.', 'stats_unavailable');
+      }
+      res.set('cache-control', 'no-store').json({
+        object: 'list',
+        data: page.rows.map(({ tenant_id: _tenant, ...row }) => row),
+        next_cursor: page.next ? encodeLogCursor(page.next) : null,
+      });
+    }),
+  );
+
   // Usage numbers for the overview page.
   app.get(
     `${o}/stats`,
@@ -656,9 +749,46 @@ export function accountsRouters(deps: AccountsDeps): Router[] {
       } catch {
         throw errors.unavailable('Usage statistics are unavailable. Please retry.', 'stats_unavailable');
       }
-      res.set('cache-control', 'no-store').json({ range: q.range, from: new Date(from).toISOString(), to: new Date(to).toISOString(), bucket_seconds: bucketSeconds, ...stats });
+      const budget = { month: budgetMonth(to), spent_usd: await monthSpend('tenant', org(req).tenantId), monthly_budget_usd: org(req).org.monthlyBudgetUsd };
+      res.set('cache-control', 'no-store').json({ range: q.range, from: new Date(from).toISOString(), to: new Date(to).toISOString(), bucket_seconds: bucketSeconds, budget, ...stats });
     }),
   );
+
+  // Models the org can call (the playground's model picker).
+  app.get(
+    `${o}/models`,
+    asyncHandler(async (_req, res) => {
+      const models = (await deps.registry.listModels()).map((m) => ({ id: m.id, providers: [...new Set(m.routes.map((r) => r.provider))] }));
+      res.json({ object: 'list', data: [...(deps.routingConfigured ? [{ id: 'auto', providers: [] as string[] }] : []), ...models.sort((a, b) => a.id.localeCompare(b.id))] });
+    }),
+  );
+
+  /**
+   * Playground: the normal chat handler, authorized by the session and the org instead of an API
+   * key. Usage is recorded under the key id `playground:<userId>` (per-user rate limits; the org
+   * budget applies). It always streams and ends with a `tokenguard` event for the side panel.
+   */
+  app.post(`${o}/playground/chat`, (req, _res, next) => {
+    const m = org(req);
+    if (m.org.status !== 'active') return next(new ApiError(403, 'This organization is disabled.', 'permission_error', 'account_disabled'));
+    const body = typeof req.body === 'object' && req.body !== null && !Array.isArray(req.body) ? (req.body as Record<string, unknown>) : {};
+    req.body = { ...body, stream: true, stream_options: { include_usage: true } };
+    req.auth = {
+      keyId: `playground:${getAccount(req).user.id}`,
+      tenantId: m.tenantId,
+      keyPrefix: 'playground',
+      allowedModels: [],
+      rpmLimit: null,
+      tpmLimit: null,
+      keyBudgetUsd: null,
+      tenantBudgetUsd: m.org.monthlyBudgetUsd,
+      tenantCacheThreshold: m.org.cacheSimilarityThreshold,
+      tenantPiiEnabled: m.org.piiEnabled,
+      tenantPiiDetectors: m.org.piiDetectors,
+    };
+    inspectChat(req);
+    next();
+  }, deps.chat);
 
   app.get(
     `${o}/audit`,
@@ -715,6 +845,57 @@ export function accountsRouters(deps: AccountsDeps): Router[] {
       await deps.keyCache.invalidateTenant(tenant.id).catch(() => undefined);
       await sink({ actor: { type: 'user', userId: getAccount(req).user.id }, ip: req.ip ?? null, tenantId: tenant.id, action: `super.org_${body.status === 'active' ? 'enable' : 'disable'}`, targetType: 'org', targetId: tenant.id });
       res.json(updated ? orgJson(updated) : orgJson(tenant));
+    }),
+  );
+
+  const superAudit = (req: Request, entry: Omit<AuditEntry, 'actor' | 'ip'>) => sink({ ...entry, actor: { type: 'user', userId: getAccount(req).user.id }, ip: req.ip ?? null });
+
+  // Platform usage (all orgs, or one with tenant_id).
+  sup.get(
+    '/api/super/stats',
+    asyncHandler(async (req, res) => {
+      res.set('cache-control', 'no-store').json(await deps.catalog.stats(req.query));
+    }),
+  );
+
+  sup.get(
+    '/api/super/models',
+    asyncHandler(async (_req, res) => {
+      res.json({ object: 'list', data: await deps.catalog.listModels() });
+    }),
+  );
+
+  // Creates or replaces a model; `routes` in order is the fallback chain (drag-and-drop order).
+  // Ids may contain "/", so the id is everything after /api/super/models/.
+  sup.put(
+    /^\/api\/super\/models\/(.+)$/,
+    asyncHandler(async (req, res) => {
+      const id = (req.params as Record<string, string | undefined>)[0] ?? '';
+      const model = await deps.catalog.putModel(id, req.body);
+      await superAudit(req, { tenantId: null, action: 'model.upsert', targetType: 'model', targetId: model.id, metadata: { enabled: model.enabled, routes: model.routes.length } });
+      res.json(modelJson(model));
+    }),
+  );
+
+  sup.get(
+    '/api/super/prices',
+    asyncHandler(async (req, res) => {
+      res.json({ object: 'list', data: await deps.catalog.listPrices(req.query.provider, req.query.upstream_model) });
+    }),
+  );
+
+  sup.post(
+    '/api/super/prices',
+    asyncHandler(async (req, res) => {
+      const price = await deps.catalog.addPrice(req.body);
+      await superAudit(req, {
+        tenantId: null,
+        action: 'price.add',
+        targetType: 'model_price',
+        targetId: `${price.provider}/${price.upstreamModel}`,
+        metadata: { input_per_mtok: price.inputPerMTok, output_per_mtok: price.outputPerMTok },
+      });
+      res.status(201).json(priceJson(price));
     }),
   );
 

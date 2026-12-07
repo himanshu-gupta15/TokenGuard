@@ -7,8 +7,8 @@
  */
 import { createClient, type ClickHouseClient } from '@clickhouse/client';
 import type { BudgetScopeKind } from '../accounting/budget.js';
-import { ERROR_STATUSES, fillTimeline, rate, roundUsd, TOP_MODELS, type StatsQuery, type StatsSource, type UsageStats } from '../accounting/stats.js';
-import type { UsageBatch } from '../accounting/usageEvent.js';
+import { ERROR_STATUSES, fillTimeline, rate, roundUsd, TOP_MODELS, type StatsQuery, type StatsSource, type UsageLogPage, type UsageLogQuery, type UsageStats } from '../accounting/stats.js';
+import type { UsageBatch, UsageEvent } from '../accounting/usageEvent.js';
 import type { ComponentCheck } from '../routes/health.js';
 
 export interface ClickHouseOptions {
@@ -139,6 +139,84 @@ export class ClickHouseUsageStore implements UsageSink, SpendSource, StatsSource
     await this.ensureSchema();
     return clickhouseStats(this.client, query);
   }
+
+  async logs(query: UsageLogQuery): Promise<UsageLogPage> {
+    await this.ensureSchema();
+    return clickhouseLogs(this.client, query);
+  }
+}
+
+/** Usage logs: fixed SQL text, every value bound; one extra row tells whether a next page exists. */
+export async function clickhouseLogs(client: ClickHouseClient, q: UsageLogQuery): Promise<UsageLogPage> {
+  const result = await client.query({
+    query: `SELECT *, toUnixTimestamp64Milli(timestamp) AS ts FROM usage_events
+      WHERE tenant_id = {tenant:String}
+        AND timestamp >= fromUnixTimestamp64Milli({from:Int64}) AND timestamp < fromUnixTimestamp64Milli({to:Int64})
+        AND (length({statuses:Array(String)}) = 0 OR has({statuses:Array(String)}, status))
+        AND ({model:String} = '' OR requested_model = {model:String})
+        AND ({provider:String} = '' OR provider = {provider:String})
+        AND ({key:String} = '' OR key_id = {key:String})
+        AND ({cache:String} = '' OR cache_status = {cache:String})
+        AND ({paged:UInt8} = 0 OR (timestamp, request_id) < (fromUnixTimestamp64Milli({before_ts:Int64}), {before_id:String}))
+      ORDER BY timestamp DESC, request_id DESC
+      LIMIT {limit:UInt32}`,
+    query_params: {
+      tenant: q.tenantId,
+      from: q.from,
+      to: q.to,
+      statuses: q.statuses,
+      model: q.model ?? '',
+      provider: q.provider ?? '',
+      key: q.keyId ?? '',
+      cache: q.cacheStatus ?? '',
+      paged: q.before ? 1 : 0,
+      before_ts: q.before?.timestamp ?? 0,
+      before_id: q.before?.requestId ?? '',
+      limit: q.limit + 1,
+    },
+    format: 'JSONEachRow',
+  });
+  const raw = await result.json<Row>();
+  const rows = raw.slice(0, q.limit).map(toUsageEvent);
+  const last = rows.at(-1);
+  return { rows, next: raw.length > q.limit && last ? { timestamp: Date.parse(last.timestamp), requestId: last.request_id } : null };
+}
+
+const str = (v: unknown): string => (typeof v === 'string' ? v : v === null || v === undefined ? '' : String(v));
+const bool = (v: unknown): boolean => v === true || v === 1 || v === '1' || v === 'true';
+
+/** A ClickHouse row back into a UsageEvent (decimals arrive as strings, Float32 is rounded). */
+function toUsageEvent(r: Row): UsageEvent {
+  const pii: Record<string, number> = {};
+  if (r.pii_counts && typeof r.pii_counts === 'object') for (const [k, v] of Object.entries(r.pii_counts as Record<string, unknown>)) pii[k] = num(v);
+  return {
+    timestamp: new Date(num(r.ts)).toISOString(),
+    request_id: str(r.request_id),
+    tenant_id: str(r.tenant_id),
+    key_id: str(r.key_id),
+    key_prefix: str(r.key_prefix),
+    requested_model: str(r.requested_model),
+    final_model: str(r.final_model),
+    provider: str(r.provider),
+    route_tier: str(r.route_tier),
+    cache_status: str(r.cache_status) as UsageEvent['cache_status'],
+    similarity: r.similarity === null || r.similarity === undefined ? null : Math.round(num(r.similarity) * 1e4) / 1e4,
+    prompt_tokens: num(r.prompt_tokens),
+    completion_tokens: num(r.completion_tokens),
+    usage_estimated: bool(r.usage_estimated),
+    cost_usd: num(r.cost_usd),
+    cost_saved_usd: num(r.cost_saved_usd),
+    price_missing: bool(r.price_missing),
+    latency_ms: num(r.latency_ms),
+    ttft_ms: r.ttft_ms === null || r.ttft_ms === undefined ? null : num(r.ttft_ms),
+    gateway_overhead_ms: num(r.gateway_overhead_ms),
+    status: str(r.status) as UsageEvent['status'],
+    error_code: r.error_code === null || r.error_code === undefined ? null : str(r.error_code),
+    retries: num(r.retries),
+    fallback: bool(r.fallback),
+    stream: bool(r.stream),
+    pii_counts: pii,
+  };
 }
 
 /** ClickHouse JSON quotes 64-bit integers and decimals; numbers are read through this. */

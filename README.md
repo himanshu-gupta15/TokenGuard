@@ -35,9 +35,13 @@ Open-source, OpenAI-compatible LLM gateway: point the official OpenAI SDK at Tok
   - organizations with OWNER / ADMIN / MEMBER roles, invites, ownership transfer, account and org deletion;
   - per-org API keys, budgets, provider keys (BYOK) and stats;
   - an audit log, and a super-admin role granted only from the command line.
+- **Web app** (`web/`, Next.js): a public site, sign-in pages and a customer app with:
+  - an overview, a streaming **playground** that shows what happened (cache, provider, fallback, tier, latency, cost, and the redacted text the model saw);
+  - API keys (shown once), usage logs, bring-your-own provider keys, team and settings;
+  - a super-admin area (orgs, models with drag-and-drop route order, prices, platform usage).
 - **Operations**:
   - an admin API for tenants, keys, limits, prices, models, provider keys and cache purges;
-  - a **dashboard** (`/dashboard`) and `GET /admin/stats`;
+  - `GET /admin/stats` for platform numbers;
   - structured logs with request IDs and no prompts or keys;
   - `/health` and `/ready`, Docker Compose, and CI.
 
@@ -58,9 +62,10 @@ flowchart LR
         runner --> adapters["Provider adapters<br/>OpenAI-style · Gemini"]
         adapters --> restore
         restore --> usage["Usage buffer<br/>batches · spill"]
-        dash["/dashboard + /admin/*"]
+        dash["/admin/* · /api (web app)"]
     end
 
+    web["Web app (Next.js)<br/>proxies /api same-origin"] -->|"session cookie"| dash
     adapters <--> providers["OpenAI · Groq · OpenRouter · Gemini · mock"]
     auth <-.->|"key cache"| redis[("Redis")]
     admit <-.->|"Lua counters"| redis
@@ -104,6 +109,17 @@ Full stack in Docker (migrations run automatically):
 docker compose --profile mock up -d --build
 docker compose exec tokenguard node dist/cli/seed.js
 ```
+
+Web app, without Docker (in-memory gateway, mock provider, Firebase Auth Emulator; data is lost on exit):
+
+```bash
+npm run emulators                      # terminal 1: Auth Emulator on 127.0.0.1:9099
+npm run dev:memory                     # terminal 2: gateway on :8787 + mock provider
+cd web && cp .env.example .env.local   # GATEWAY_URL=http://127.0.0.1:8787
+npm install && npm run dev             # terminal 3: http://localhost:3000
+```
+
+Sign up with any email; the verification link is printed in the emulator's log (or open it from the emulator UI). Make yourself a super admin with `FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 FIREBASE_PROJECT_ID=demo-tokenguard npm run accounts:superadmin -- you@example.com`.
 
 If a host port is taken, override it, e.g. `TOKENGUARD_PORT=8088 POSTGRES_HOST_PORT=5433 docker compose ...` (see `.env.example`).
 
@@ -261,9 +277,48 @@ Measured with `npm run bench:routing` (reference prices: llama-3.1-8b $0.05/$0.0
 
 Both sets were written by the same author as the classifier (the held-out set after tuning, never used for it), so they are cleaner than real traffic: treat these as upper bounds. Perfect routing on the same prompts would save 31.9%: most of the cost is in the prompts that really need the strong model.
 
-## Dashboard
+## Web app
 
-Open `http://localhost:8080/dashboard` and enter the admin token. The page is static (HTML, CSS and one script, under helmet's default CSP with no inline script). It keeps the token in `sessionStorage` only, so the token is gone when the tab closes, and it reads `GET /admin/stats`. It shows the following for all tenants or one, over the last hour, day, week or 30 days:
+`web/` is a Next.js app (App Router, TypeScript, Tailwind, shadcn/ui, TanStack Query, Recharts). The browser only talks to the web origin: `/api/*` is proxied to the gateway at request time (`GATEWAY_URL`), so the session cookies are first-party and no CORS is needed.
+
+| Area | Pages |
+| --- | --- |
+| Public | landing (savings demo and the `baseURL` snippet), pricing, docs (Node and Python quickstart), privacy, terms |
+| Sign-in | sign up, sign in (Google, GitHub, email), verify email (resend with a 60 s cooldown), forgot password, accept invite |
+| Customer app `/app/[org]` | overview (24h / 7d / 30d), playground, API keys, usage logs, provider keys, team, settings (with the audit log for admins) |
+| Super admin `/admin` | organizations (disable / enable), models and routes (drag-and-drop order), prices with history, platform usage |
+
+- **Access is checked three times.** The proxy (`web/src/proxy.ts`) sends visitors without a session cookie to `/signin`. The server layouts then call `GET /api/app/me` (or the org) and render the 404 page for another org or for `/admin` without the claim. Every API call is authorized again by the gateway.
+- **Roles show in the UI** (members see read-only pages with a note), but they are enforced by the gateway: the e2e tests call the API directly as a member and get 403.
+- **Light and dark** follow the system, with a toggle. Every data view has loading, empty and error states. Forms have labels, the playground transcript is `aria-live`, and the layout works down to phone width.
+- **Tests.** `npm test` in `web/` runs the unit tests (SSE parsing, safe redirects, formatting, the proxy's client address). `npm run e2e` builds the app and runs Playwright against the Auth Emulator, `npm run dev:memory` and the mock provider. It covers:
+  - sign up and email verification;
+  - onboarding;
+  - a key shown once, used against `/v1`, then revoked;
+  - playground streaming with the side panel and cache hits;
+  - invite and accept as another user;
+  - role limits and the last-owner rule;
+  - org isolation;
+  - super admin denied, then allowed;
+  - org and account deletion.
+- **Screenshots.** `npm run screenshots` in `web/` regenerates them:
+
+| | |
+| --- | --- |
+| ![Landing](docs/screenshots/landing.png) | ![Overview](docs/screenshots/overview.png) |
+| ![Playground](docs/screenshots/playground.png) | ![Playground, dark](docs/screenshots/playground-dark.png) |
+| ![API key shown once](docs/screenshots/key-created.png) | ![API keys](docs/screenshots/keys.png) |
+| ![Usage logs](docs/screenshots/usage.png) | ![Provider keys](docs/screenshots/provider-keys.png) |
+| ![Team](docs/screenshots/team.png) | ![Settings](docs/screenshots/settings.png) |
+| ![Super admin: models](docs/screenshots/admin-models.png) | ![Super admin: prices](docs/screenshots/admin-prices.png) |
+| ![Super admin: organizations](docs/screenshots/admin-orgs.png) | ![Platform usage](docs/screenshots/admin-usage.png) |
+| ![Sign in](docs/screenshots/signin.png) | ![Overview on a phone](docs/screenshots/overview-mobile.png) |
+
+More in [docs/screenshots/](docs/screenshots/): pricing, docs, privacy, terms, sign up, verify email, forgot password, invite, and dark versions of the main pages.
+
+### Platform statistics API
+
+`GET /admin/stats` (admin token) and `GET /api/super/stats` (super admin) return usage for all tenants or one. The web app's overview and platform usage pages are built on them. The numbers are:
 - requests and error rate (rejected requests counted separately);
 - cache hit rate (exact and semantic);
 - cost, and cost saved by the cache;
@@ -342,7 +397,7 @@ The web app (Phase 9) talks to `/api/*` on the same server. These routes exist o
   - an `Origin` (or `Referer`) listed in `WEB_ORIGINS`;
   - with a session, an `x-csrf-token` header equal to the CSRF cookie.
 - `POST /api/auth/logout` clears the cookies and revokes the user's refresh tokens, which signs them out **on every device**.
-- The web app must call `/api` through its own origin (Next.js rewrites), so the cookies are first-party.
+- The web app must call `/api` through its own origin (its runtime proxy route), so the cookies are first-party.
 
 **Rules**
 - **Organizations and roles:**
@@ -393,8 +448,14 @@ The web app (Phase 9) talks to `/api/*` on the same server. These routes exist o
 | `GET` / `POST /api/app/orgs/{orgId}/keys`; `PATCH …/keys/{id}`; `POST …/keys/{id}/revoke` | MEMBER reads, ADMIN (+ verified to create) changes | API keys (plaintext shown once), limits, budgets, spend per key |
 | `GET /api/app/orgs/{orgId}/provider-keys`; `PUT` / `DELETE …/provider-keys/{provider}` `{api_key}` | MEMBER reads, ADMIN (+ verified to set) changes | BYOK provider keys, shown masked (`sk-…1234`) |
 | `GET /api/app/orgs/{orgId}/stats?range=24h\|7d\|30d` | MEMBER | The org's dashboard numbers |
+| `POST /api/app/orgs/{orgId}/playground/chat` (chat completion body) | MEMBER | The playground: always streamed, ends with an `event: tokenguard` SSE event (redacted messages the model saw, cache status and similarity, provider/model, fallback, retries, route attempts, tier and reason, TTFT, latency, tokens, cost). Usage is recorded under `playground:<userId>` |
+| `GET /api/app/orgs/{orgId}/usage?range=&status=ok\|errors\|rejected\|cancelled&model=&provider=&key_id=&cache=&limit=&cursor=` | MEMBER | Usage logs, newest first, keyset-paged (`next_cursor`); ids, counts and costs only |
+| `POST /api/app/orgs/{orgId}/provider-keys/{provider}/test` | ADMIN | Checks the stored key with one read-only call (list models): `ok`, `invalid_key`, `error` or `unreachable` (10 per minute per org) |
 | `GET /api/app/orgs/{orgId}/audit` | ADMIN | The last 200 audit entries |
 | `GET /api/super/orgs`; `PATCH /api/super/orgs/{orgId}` `{status}` | super admin | All orgs; disable or enable one |
+| `GET /api/super/models`; `PUT /api/super/models/{id}` `{enabled, routes}` | super admin | Models and their fallback chains (route order = fallback order) |
+| `GET /api/super/prices?provider=&upstream_model=`; `POST /api/super/prices` | super admin | Price history; add a price (append-only, never back-dated) |
+| `GET /api/super/stats?from=&to=&tenant_id=` | super admin | Platform usage (same numbers as `GET /admin/stats`) |
 
 **Local development** uses the Firebase Auth Emulator. It needs no Java and no Firebase account:
 
@@ -422,6 +483,7 @@ In production set `FIREBASE_PROJECT_ID`, `FIREBASE_SERVICE_ACCOUNT_JSON` and `WE
 | `npm test` | Unit + integration tests (vitest, no real providers or datastores needed) |
 | `npm run test:db` | Same contract tests against real Postgres, Redis, ClickHouse, Qdrant and the Firebase Auth Emulator. Needs `TEST_DATABASE_URL` (name ending in `_test`), `TEST_REDIS_URL` (non-zero DB), `TEST_CLICKHOUSE_URL` (e.g. `http://tokenguard:tokenguard@localhost:8123/tokenguard_test`), `TEST_QDRANT_URL` (e.g. `http://localhost:6333`; tests use their own `tokenguard_test_cache_*` collections) and `FIREBASE_AUTH_EMULATOR_HOST` (a local host, e.g. `127.0.0.1:9099`) |
 | `npm run test:db:emulated` | `test:db` inside `firebase emulators:exec`: starts the Auth Emulator, runs the suite, stops it (what CI runs) |
+| `npm run dev:memory` | Gateway on in-memory stores + mock provider + Auth Emulator accounts, seeded catalog, port 8787 (development and the web e2e tests; refuses `NODE_ENV=production`) |
 | `npm run emulators` | Start the Firebase Auth Emulator for local development (project `demo-tokenguard`) |
 | `npm run accounts:superadmin -- <email> [--revoke]` | Grant or remove super-admin access (needs `FIREBASE_PROJECT_ID` and `FIREBASE_SERVICE_ACCOUNT_JSON`, or the emulator host). In the container: `node dist/cli/superadmin.js` |
 | `npm run bench:overhead` | Gateway overhead at 50/200/500 concurrent requests (built gateway + mock + real datastores, each in its own process); writes `bench/results/overhead.json`. Needs the `BENCH_*` variables (see Benchmarks) |
@@ -541,9 +603,13 @@ Prices: Llama 3.1 8B (cheap), GPT-4o mini (standard) and GPT-4o (strong). Perfec
 ## Known limitations
 
 - **One process tops out at about 4.6k req/s** on a laptop (see Benchmarks). Past that, latency grows from event-loop queueing. Run several replicas behind a load balancer; nothing in the gateway is per-instance except the circuit breaker state.
-- **`gateway_overhead_ms` does not include event-loop queueing.** The clock starts when Express hands over the request. Under CPU saturation the client sees more delay than the dashboard's overhead percentiles show.
-- **Dashboard percentiles are exact.** ClickHouse `quantilesExact` holds the latencies of the whole window in memory, which is fine for millions of rows. For much larger windows, switch to `quantilesTDigest`.
-- **The dashboard has one admin token, with no users or roles.** Anyone with the token sees every tenant. Serve it over HTTPS only. The web app (Phase 9) replaces it with signed-in users.
+- **`gateway_overhead_ms` does not include event-loop queueing.** The clock starts when Express hands over the request. Under CPU saturation the client sees more delay than the overhead percentiles show.
+- **Stats percentiles are exact.** ClickHouse `quantilesExact` holds the latencies of the whole window in memory, which is fine for millions of rows. For much larger windows, switch to `quantilesTDigest`.
+- **The admin API has one token, with no users or roles.** Anyone with it can change every tenant; keep it for automation and use the web app's super-admin area (signed-in, audited per user) for people.
+- **The web app trusts the last `X-Forwarded-For` entry** for the gateway's per-IP sign-in limits. Behind Vercel or a proxy that sets that header this is the real client address. A self-hosted `next start` exposed directly keeps a header sent by the client, so per-IP limits can be dodged there: put a proxy in front.
+- **Playground usage is attributed to the user, not a key.** It appears in usage logs with the key prefix `playground` and counts against the org's budget and per-user rate limits like any request.
+- **Usage logs and charts lag by about a second.** Usage is written in batches (`USAGE_FLUSH_INTERVAL_MS`); the logs page has a Refresh button and the overview refreshes every 30 s.
+- **Firebase web config is compiled into the web build** (`NEXT_PUBLIC_*`). Changing the Firebase project means rebuilding the web image; this config is public by design, not a secret.
 - **Every web-app request calls Firebase.** Checking revocation (`verifySessionCookie(…, true)`) looks the user up in Firebase each time, which adds a network round trip (tens of ms) and makes the web app depend on Firebase being reachable. If it isn't, the API returns `503 identity_unavailable`, not a sign-out. Gated actions also read email verification and the super-admin claim live. `/v1` API-key traffic never calls Firebase.
 - **Logout signs out every device.** Firebase can only revoke all of a user's refresh tokens, not one session.
 - **Firebase revokes by whole seconds.** A session created in the same second as a revocation is not revoked; in practice that is a sign-in at the same moment as a logout.

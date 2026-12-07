@@ -4,7 +4,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { pickBucketSeconds, type StatsQuery, type StatsSource } from '../../src/accounting/stats.js';
+import { decodeLogCursor, encodeLogCursor, pickBucketSeconds, type StatsQuery, type StatsSource, type UsageLogQuery } from '../../src/accounting/stats.js';
 import type { UsageEvent } from '../../src/accounting/usageEvent.js';
 import { usageEvent } from './accounting.contract.js';
 
@@ -144,6 +144,96 @@ export function defineStatsContract(name: string, setup: () => Promise<StatsHarn
       expect(pickBucketSeconds(24 * 3600_000)).toBe(300);
       expect(pickBucketSeconds(7 * 24 * 3600_000)).toBe(3600);
       expect(pickBucketSeconds(92 * 24 * 3600_000)).toBe(86_400);
+    });
+
+    describe('usage logs', () => {
+      const logs = (over: Partial<UsageLogQuery> = {}): UsageLogQuery => ({
+        tenantId: 'acme',
+        from: T0,
+        to: T0 + 3600_000,
+        statuses: [],
+        model: null,
+        provider: null,
+        keyId: null,
+        cacheStatus: null,
+        before: null,
+        limit: 50,
+        ...over,
+      });
+
+      it("returns one tenant's events in the window, newest first, as recorded", async () => {
+        const full = usageEvent({
+          tenant_id: 'acme',
+          timestamp: at(5),
+          request_id: 'req-full',
+          route_tier: 'cheap',
+          cache_status: 'hit-semantic',
+          similarity: 0.97,
+          cost_usd: 0.000123,
+          cost_saved_usd: 0.0045,
+          ttft_ms: 40,
+          status: 'error',
+          error_code: 'upstream_error',
+          retries: 2,
+          fallback: true,
+          stream: true,
+          usage_estimated: true,
+          price_missing: true,
+          pii_counts: { email: 2, phone: 1 },
+        });
+        await h.insert([
+          usageEvent({ tenant_id: 'acme', timestamp: at(1), request_id: 'req-old' }),
+          full,
+          usageEvent({ tenant_id: 'other', timestamp: at(3) }),
+          usageEvent({ tenant_id: 'acme', timestamp: at(61) }), // after the window
+          usageEvent({ tenant_id: 'acme', timestamp: at(-1) }), // before it
+        ]);
+        const page = await h.source.logs(logs());
+        expect(page.rows.map((r) => r.request_id)).toEqual(['req-full', 'req-old']);
+        expect(page.rows[0]).toEqual(full);
+        expect(page.next).toBeNull();
+      });
+
+      it('filters by status, model, provider, key and cache status', async () => {
+        await h.insert([
+          usageEvent({ tenant_id: 'acme', timestamp: at(1), request_id: 'a', status: 'ok', requested_model: 'gpt', provider: 'openai', key_id: 'k1', cache_status: 'miss' }),
+          usageEvent({ tenant_id: 'acme', timestamp: at(2), request_id: 'b', status: 'error', requested_model: 'gpt', provider: 'groq', key_id: 'k2', cache_status: 'miss' }),
+          usageEvent({ tenant_id: 'acme', timestamp: at(3), request_id: 'c', status: 'rejected', requested_model: 'llama', provider: 'groq', key_id: 'k1', cache_status: 'hit-exact' }),
+          usageEvent({ tenant_id: 'acme', timestamp: at(4), request_id: 'd', status: 'upstream_failed_midstream', requested_model: 'llama', provider: 'openai', key_id: 'k2', cache_status: 'none' }),
+        ]);
+        const ids = async (over: Partial<UsageLogQuery>) => (await h.source.logs(logs(over))).rows.map((r) => r.request_id);
+        expect(await ids({ statuses: ['error', 'upstream_failed_midstream'] })).toEqual(['d', 'b']);
+        expect(await ids({ model: 'gpt' })).toEqual(['b', 'a']);
+        expect(await ids({ provider: 'groq' })).toEqual(['c', 'b']);
+        expect(await ids({ keyId: 'k1' })).toEqual(['c', 'a']);
+        expect(await ids({ cacheStatus: 'hit-exact' })).toEqual(['c']);
+        expect(await ids({ model: 'llama', provider: 'openai', keyId: 'k2', statuses: ['upstream_failed_midstream'] })).toEqual(['d']);
+        expect(await ids({ model: 'nope' })).toEqual([]);
+        // Values are bound, never spliced into SQL.
+        expect(await ids({ model: "gpt' OR '1'='1" })).toEqual([]);
+      });
+
+      it('pages without gaps or repeats, also through equal timestamps', async () => {
+        const events = Array.from({ length: 7 }, (_, i) => usageEvent({ tenant_id: 'acme', timestamp: at(i < 4 ? 10 : 20), request_id: `r${i}` }));
+        await h.insert(events);
+        const seen: string[] = [];
+        let before = null;
+        for (let pages = 0; pages < 10; pages++) {
+          const page = await h.source.logs(logs({ limit: 3, before }));
+          seen.push(...page.rows.map((r) => r.request_id));
+          if (!page.next) break;
+          // The cursor survives the round trip through a query string.
+          before = decodeLogCursor(encodeLogCursor(page.next));
+        }
+        expect(seen).toEqual(['r6', 'r5', 'r4', 'r3', 'r2', 'r1', 'r0']);
+      });
+    });
+
+    it('rejects malformed cursors', () => {
+      for (const bad of ['', 'not-base64!', Buffer.from('{"a":1}').toString('base64url'), Buffer.from('[1.5,"x"]').toString('base64url'), Buffer.from(`[1,"${'x'.repeat(200)}"]`).toString('base64url')]) {
+        expect(decodeLogCursor(bad)).toBeNull();
+      }
+      expect(decodeLogCursor(encodeLogCursor({ timestamp: 5, requestId: 'id' }))).toEqual({ timestamp: 5, requestId: 'id' });
     });
   });
 }

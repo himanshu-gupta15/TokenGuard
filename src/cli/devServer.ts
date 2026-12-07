@@ -1,0 +1,78 @@
+/**
+ * Everything-in-one-process development server: the mock provider plus a gateway with in-memory
+ * stores (no Postgres, Redis, ClickHouse or Qdrant), the seeded catalog and web-app accounts on
+ * the Firebase Auth Emulator. Data is lost on exit. Used by the web app's e2e tests and for trying
+ * the web app without Docker:
+ *
+ *   npm run emulators            # terminal 1 (Firebase Auth Emulator on 127.0.0.1:9099)
+ *   npm run dev:memory           # terminal 2 (gateway on :8787, mock provider on :9091)
+ *
+ * It refuses to run with NODE_ENV=production or without the emulator.
+ */
+import { MemoryAccountsStore } from '../accounts/memoryStore.js';
+import { FirebaseIdentity } from '../accounts/identity.js';
+import { createApp } from '../app.js';
+import { MemoryKeyCache } from '../auth/keyCache.js';
+import { loadConfig } from '../config.js';
+import { SecretBox } from '../crypto/secretBox.js';
+import { MemoryStore } from '../db/memoryStore.js';
+import { createGateway } from '../gateway.js';
+import { createLifecycle } from '../lifecycle.js';
+import { createLogger } from '../logger.js';
+import { startMockProvider } from '../providers/mock/server.js';
+import { seed } from './seedData.js';
+
+const env = process.env;
+if (env.NODE_ENV === 'production') throw new Error('dev:memory is for development and tests only');
+const emulator = env.FIREBASE_AUTH_EMULATOR_HOST ?? '127.0.0.1:9099';
+if (!/^(127\.0\.0\.1|localhost|\[::1\]):\d+$/.test(emulator)) throw new Error('FIREBASE_AUTH_EMULATOR_HOST must be a local address');
+// firebase-admin reads the emulator host from the environment.
+process.env.FIREBASE_AUTH_EMULATOR_HOST = emulator;
+
+const port = Number(env.PORT ?? 8787);
+const mock = await startMockProvider(Number(env.MOCK_PORT ?? 9091), '127.0.0.1');
+const config = loadConfig({
+  NODE_ENV: 'development',
+  LOG_LEVEL: env.LOG_LEVEL ?? 'warn',
+  HOST: '127.0.0.1',
+  PORT: String(port),
+  // Never contacted: every backend below is in memory.
+  REDIS_URL: 'redis://127.0.0.1:1',
+  DATABASE_URL: 'postgresql://unused:unused@127.0.0.1:1/unused',
+  QDRANT_URL: 'http://127.0.0.1:1',
+  CLICKHOUSE_URL: 'http://127.0.0.1:1',
+  ADMIN_TOKEN: env.ADMIN_TOKEN ?? 'dev-memory-admin-token-0000000000000000',
+  MASTER_KEY: env.MASTER_KEY ?? '22'.repeat(32),
+  MOCK_PROVIDER_URL: `${mock.url}/v1`,
+  // "OpenAI" is the mock too, so the provider-key test button has something to call.
+  OPENAI_BASE_URL: `${mock.url}/v1`,
+  GEMINI_BASE_URL: mock.url,
+  FIREBASE_PROJECT_ID: env.FIREBASE_PROJECT_ID ?? 'demo-tokenguard',
+  FIREBASE_AUTH_EMULATOR_HOST: emulator,
+  WEB_ORIGINS: env.WEB_ORIGINS ?? 'http://localhost:3000',
+  ROUTING_CHEAP_MODELS: 'mock-small',
+  ROUTING_STANDARD_MODELS: 'mock-large',
+  ROUTING_STRONG_MODELS: 'mock-large',
+  EMBEDDING_PROVIDER: 'mock',
+  AUTH_RATE_LIMIT_PER_MINUTE: env.AUTH_RATE_LIMIT_PER_MINUTE ?? '600',
+});
+const logger = createLogger({ level: config.LOG_LEVEL, pretty: false });
+const store = new MemoryStore();
+await seed(store, { secretBox: new SecretBox({ 1: config.MASTER_KEY }, 1), mock: true });
+const lifecycle = createLifecycle();
+const gateway = createGateway(config, store, new MemoryKeyCache({ positiveSeconds: 60, negativeSeconds: 10, blockSeconds: 30 }), logger, {
+  streams: lifecycle,
+  accounts: { identity: new FirebaseIdentity({ projectId: config.FIREBASE_PROJECT_ID ?? 'demo-tokenguard' }), store: new MemoryAccountsStore(store) },
+});
+const app = createApp({ config, logger, drain: lifecycle, routes: gateway.routes, checks: [] });
+const server = app.listen(port, '127.0.0.1', () => {
+  process.stdout.write(`dev:memory gateway on http://127.0.0.1:${port} (mock provider ${mock.url}, Auth Emulator ${emulator})\n`);
+});
+server.requestTimeout = 0;
+
+const stop = () => {
+  server.closeAllConnections();
+  server.close(() => void mock.close().then(() => process.exit(0)));
+};
+process.on('SIGTERM', stop);
+process.on('SIGINT', stop);
