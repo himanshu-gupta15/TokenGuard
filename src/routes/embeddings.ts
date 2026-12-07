@@ -20,9 +20,8 @@ import { ApiError } from '../errors.js';
 import type { CircuitBreaker } from '../reliability/circuitBreaker.js';
 import { asyncHandler } from '../middleware/asyncHandler.js';
 import { getAuth, requireApiKey } from '../middleware/auth.js';
-import { piiTypesFor } from '../pii/chat.js';
-import type { PiiType } from '../pii/detectors.js';
-import { PiiSession } from '../pii/session.js';
+import { piiSessionFor, type PiiDeps } from '../pii/chat.js';
+import type { PiiSession } from '../pii/session.js';
 import { postJson } from '../providers/http.js';
 import type { ProviderRegistry } from '../providers/registry.js';
 import { ProviderError, type ProviderTarget } from '../providers/types.js';
@@ -41,7 +40,7 @@ export interface EmbeddingsDeps {
   timeouts: { attemptMs: number; requestMs: number };
   random?: () => number;
   accounting: ChatAccounting;
-  pii: { enabled: boolean; detectors: readonly PiiType[] };
+  pii: PiiDeps;
 }
 
 interface EmbeddingsResult {
@@ -131,9 +130,7 @@ export function embeddingsRouter(deps: EmbeddingsDeps): Router {
       const auth = getAuth(req);
       // PII is redacted here too: no raw value goes to the embedding provider. The vectors are
       // of the redacted text, and nothing needs restoring in the response.
-      const pii = new PiiSession(
-        piiTypesFor({ tenantEnabled: auth.tenantPiiEnabled, tenantDetectors: auth.tenantPiiDetectors, defaultEnabled: deps.pii.enabled, defaultDetectors: deps.pii.detectors }),
-      );
+      const pii = await piiSessionFor(auth, deps.pii);
       const request = redactEmbeddingsRequest(parseEmbeddingsRequest(req.body), pii);
       const model = await deps.registry.getModel(request.model);
       if (!model) throw modelErrors.notFound(request.model);

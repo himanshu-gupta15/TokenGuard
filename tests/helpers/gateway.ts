@@ -118,6 +118,8 @@ export interface BuildOptions {
   accounts?: (store: MemoryStore) => GatewayOptions['accounts'];
   /** Use this store instead of a fresh MemoryStore (e.g. PrismaStore in the db suite). */
   store?: Store;
+  /** More gateway options (billing, mailer, DNS), built after `accounts`. */
+  extra?: (store: MemoryStore) => Partial<GatewayOptions>;
 }
 
 export async function buildGateway(options: BuildOptions = {}): Promise<TestGateway> {
@@ -143,6 +145,7 @@ export async function buildGateway(options: BuildOptions = {}): Promise<TestGate
     accounting,
     cache: cacheBackends,
     accounts: options.accounts?.(memoryStore),
+    ...options.extra?.(memoryStore),
   });
   const app = createApp({ config, logger, checks: [upCheck('redis')], drain: lifecycle, routes: gateway.routes });
 

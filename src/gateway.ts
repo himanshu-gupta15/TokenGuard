@@ -23,7 +23,18 @@ import { createProviderAgent } from './providers/http.js';
 import { createAdapters, ProviderRegistry, type ProviderBaseUrls } from './providers/registry.js';
 import { CircuitBreaker } from './reliability/circuitBreaker.js';
 import { auditSink } from './accounts/audit.js';
-import { accountsRouters, type InviteMailer } from './routes/accounts.js';
+import { accountsRouters, type AccountsKit, type InviteMailer } from './routes/accounts.js';
+import type { BillingStore } from './billing/store.js';
+import { RazorpayClient, type RazorpayApi } from './billing/razorpay.js';
+import { BillingService } from './billing/service.js';
+import type { Mailer } from './notify/mailer.js';
+import { inviteEmail } from './notify/templates.js';
+import type { PiiDeps } from './pii/chat.js';
+import { CustomDetectorCache } from './pii/customCache.js';
+import { billingRoutes } from './routes/billing.js';
+import { contactRoutes } from './routes/contact.js';
+import { piiDetectorRoutes } from './routes/piiDetectors.js';
+import { ssoRoutes, type TxtResolver } from './routes/sso.js';
 import type { Identity } from './accounts/identity.js';
 import type { AccountsStore } from './accounts/store.js';
 import { adminRouter, catalog } from './routes/admin.js';
@@ -99,6 +110,21 @@ export type GatewayConfig = Pick<
   | 'EMBEDDING_PROVIDER'
   | 'EMBEDDING_MODEL'
   | 'EMBEDDING_TIMEOUT_MS'
+  | 'PLAN_TEAM_MONTHLY_PAISE'
+  | 'PLAN_TEAM_YEARLY_PAISE'
+  | 'RAZORPAY_KEY_ID'
+  | 'RAZORPAY_KEY_SECRET'
+  | 'RAZORPAY_WEBHOOK_SECRET'
+  | 'RAZORPAY_PLAN_TEAM_MONTHLY'
+  | 'RAZORPAY_PLAN_TEAM_YEARLY'
+  | 'RAZORPAY_API_URL'
+  | 'BILLING_LEGAL_NAME'
+  | 'BILLING_ADDRESS'
+  | 'BILLING_GSTIN'
+  | 'SALES_NOTIFY_EMAIL'
+  | 'CONTACT_PER_HOUR'
+  | 'CONTACT_PER_DAY'
+  | 'SSO_ENABLED'
 >;
 
 /** Where cached answers live. The server passes Redis/Qdrant; tests use memory. */
@@ -142,6 +168,9 @@ export interface Gateway {
   /** Flush it on shutdown, before Redis closes. */
   usage: UsageBuffer;
   cache: CacheService;
+  /** Null without accounts + billing store. */
+  billing: BillingService | null;
+  customPii: CustomDetectorCache | null;
 }
 
 export function providerBaseUrls(config: GatewayConfig): ProviderBaseUrls {
@@ -166,6 +195,12 @@ export interface GatewayOptions {
   cache?: CacheBackends;
   /** Web-app accounts (Phase 8). Mounted only when FIREBASE_PROJECT_ID is set. */
   accounts?: { identity: Identity; store: AccountsStore; mailer?: InviteMailer | null };
+  /** Plans and billing (Phase 11). Mounted with accounts. `razorpay` overrides the client built from config (tests). */
+  billing?: { store: BillingStore; razorpay?: RazorpayApi | null };
+  /** Outgoing email (Resend). Null = no email: invite links are shown, notices are skipped. */
+  mailer?: Mailer | null;
+  /** DNS TXT lookup for SSO domain verification (tests pass a fake). */
+  resolveTxt?: TxtResolver;
 }
 
 /** Wires services and routes. The server passes real Postgres/Redis; tests pass in-memory ones. */
@@ -185,7 +220,7 @@ export function createGateway(config: GatewayConfig, store: Store, keyCache: Key
     now,
   );
   const backends = options.accounting ?? memoryAccounting(options.now);
-  const prices = new PriceBook(
+  const priceBook = new PriceBook(
     store,
     config.REGISTRY_CACHE_TTL_MS,
     logger,
@@ -242,6 +277,13 @@ export function createGateway(config: GatewayConfig, store: Store, keyCache: Key
   const routingTiers = { cheap: config.ROUTING_CHEAP_MODELS, standard: config.ROUTING_STANDARD_MODELS, strong: config.ROUTING_STRONG_MODELS };
   // With web-app accounts on, admin-token changes are audited too (actor 'admin_token').
   const adminAudit = config.FIREBASE_PROJECT_ID && options.accounts ? auditSink(options.accounts.store, logger) : null;
+  const accountsStore = config.FIREBASE_PROJECT_ID ? options.accounts?.store : undefined;
+  const customPii = accountsStore ? new CustomDetectorCache((tenantId) => accountsStore.listPiiDetectors(tenantId), 30_000, now) : null;
+  const piiDeps: PiiDeps = {
+    enabled: config.PII_ENABLED,
+    detectors: config.PII_DETECTORS,
+    ...(customPii ? { custom: (tenantId: string) => customPii.get(tenantId) } : {}),
+  };
   const chatDeps: ChatDeps = {
     authenticator,
     registry,
@@ -262,9 +304,9 @@ export function createGateway(config: GatewayConfig, store: Store, keyCache: Key
     },
     random: options.random,
     streams: options.streams,
-    accounting: { admission, prices, usage },
+    accounting: { admission, prices: priceBook, usage },
     cache,
-    pii: { enabled: config.PII_ENABLED, detectors: config.PII_DETECTORS },
+    pii: piiDeps,
     routing: { tiers: routingTiers, classifier: new HeuristicClassifier() },
     logPrompts: config.DEBUG_LOG_PROMPTS,
   };
@@ -283,8 +325,8 @@ export function createGateway(config: GatewayConfig, store: Store, keyCache: Key
       },
       timeouts: { attemptMs: config.PROVIDER_TIMEOUT_MS, requestMs: config.REQUEST_TIMEOUT_MS },
       random: options.random,
-      accounting: { admission, prices, usage },
-      pii: { enabled: config.PII_ENABLED, detectors: config.PII_DETECTORS },
+      accounting: { admission, prices: priceBook, usage },
+      pii: piiDeps,
     }),
     modelsRouter({ authenticator, registry, routingConfigured: isRoutingConfigured(routingTiers) }),
     adminRouter({
@@ -294,7 +336,7 @@ export function createGateway(config: GatewayConfig, store: Store, keyCache: Key
       secretBox,
       registry,
       keyCacheTtlSeconds: config.KEY_CACHE_TTL_SECONDS,
-      prices,
+      prices: priceBook,
       budgets: backends.budgets,
       spend: backends.spend,
       stats: backends.stats ?? null,
@@ -302,12 +344,82 @@ export function createGateway(config: GatewayConfig, store: Store, keyCache: Key
       ...(adminAudit ? { audit: adminAudit } : {}),
     }),
   ];
+  let billing: BillingService | null = null;
   if (config.FIREBASE_PROJECT_ID && options.accounts) {
+    const accounts = options.accounts;
+    const webOrigin = config.WEB_ORIGINS[0] ?? '';
+    const mailer = options.mailer ?? null;
+    const inviteMailer: InviteMailer | null =
+      accounts.mailer !== undefined ? accounts.mailer : mailer ? { send: (m) => mailer.send(inviteEmail(m.to, m)) } : null;
+    const prices = { monthly: config.PLAN_TEAM_MONTHLY_PAISE, yearly: config.PLAN_TEAM_YEARLY_PAISE };
+    const extensions: ((kit: AccountsKit) => void)[] = [
+      piiDetectorRoutes({ accounts: accounts.store, invalidate: (id) => customPii?.invalidate(id) }),
+      contactRoutes({
+        accounts: accounts.store,
+        rateLimiter: backends.rateLimiter,
+        mailer,
+        notifyEmail: config.SALES_NOTIFY_EMAIL ?? null,
+        webOrigin,
+        perHour: config.CONTACT_PER_HOUR,
+        perDay: config.CONTACT_PER_DAY,
+        logger,
+      }),
+    ];
+    if (options.billing) {
+      const razorpay =
+        options.billing.razorpay !== undefined
+          ? options.billing.razorpay
+          : config.RAZORPAY_KEY_ID && config.RAZORPAY_KEY_SECRET
+            ? new RazorpayClient({ keyId: config.RAZORPAY_KEY_ID, keySecret: config.RAZORPAY_KEY_SECRET, baseUrl: config.RAZORPAY_API_URL })
+            : null;
+      billing = new BillingService({
+        store: options.billing.store,
+        tenants: store,
+        accounts: accounts.store,
+        keyCache,
+        logger,
+        prices,
+        razorpay,
+        plans: config.RAZORPAY_PLAN_TEAM_MONTHLY && config.RAZORPAY_PLAN_TEAM_YEARLY ? { monthly: config.RAZORPAY_PLAN_TEAM_MONTHLY, yearly: config.RAZORPAY_PLAN_TEAM_YEARLY } : null,
+        webhookSecret: config.RAZORPAY_WEBHOOK_SECRET ?? null,
+        mailer,
+        webOrigin,
+        onPlanChange: (id) => customPii?.invalidate(id),
+        now,
+      });
+      extensions.push(
+        billingRoutes({
+          service: billing,
+          billing: options.billing.store,
+          accounts: accounts.store,
+          store,
+          keyCache,
+          prices,
+          seller: { legalName: config.BILLING_LEGAL_NAME, address: config.BILLING_ADDRESS ?? null, gstin: config.BILLING_GSTIN ?? null },
+          logger,
+          onPlanChange: (id) => customPii?.invalidate(id),
+        }),
+      );
+    }
+    let sso: ReturnType<typeof ssoRoutes> | null = null;
+    if (config.SSO_ENABLED) {
+      const authDomain = `${config.FIREBASE_PROJECT_ID}.firebaseapp.com`;
+      sso = ssoRoutes({
+        accounts: accounts.store,
+        store,
+        identity: accounts.identity,
+        logger,
+        ...(options.resolveTxt ? { resolveTxt: options.resolveTxt } : {}),
+        samlCallbackUrl: `https://${authDomain}/__/auth/handler`,
+        samlRpEntityId: `https://${authDomain}`,
+      });
+      extensions.push(sso.extend);
+    }
     routes.push(
       ...accountsRouters({
-        identity: options.accounts.identity,
-        accounts: options.accounts.store,
-        mailer: options.accounts.mailer ?? null,
+        identity: accounts.identity,
+        accounts: accounts.store,
+        mailer: inviteMailer,
         store,
         keyCache,
         secretBox,
@@ -323,7 +435,9 @@ export function createGateway(config: GatewayConfig, store: Store, keyCache: Key
         invitesPerHour: config.INVITES_PER_HOUR,
         chat: chatHandler(chatDeps),
         routingConfigured: isRoutingConfigured(routingTiers),
-        catalog: catalog({ store, registry, prices, stats: backends.stats ?? null, now: options.now }),
+        catalog: catalog({ store, registry, prices: priceBook, stats: backends.stats ?? null, now: options.now }),
+        extensions,
+        ...(sso ? { checkSignIn: sso.checkSignIn, afterSignIn: sso.afterSignIn } : {}),
         now: options.now,
       }),
     );
@@ -350,5 +464,5 @@ export function createGateway(config: GatewayConfig, store: Store, keyCache: Key
       }),
     );
   }
-  return { routes, authenticator, registry, secretBox, breaker, agent, prices, admission, usage, cache };
+  return { routes, authenticator, registry, secretBox, breaker, agent, prices: priceBook, admission, usage, cache, billing, customPii };
 }

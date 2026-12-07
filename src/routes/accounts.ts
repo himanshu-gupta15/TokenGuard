@@ -18,7 +18,8 @@ import type { RateLimiter } from '../accounting/rateLimiter.js';
 import { decodeLogCursor, encodeLogCursor, ERROR_STATUSES, MAX_LOG_PAGE, MAX_RANGE_MS, pickBucketSeconds, type StatsSource } from '../accounting/stats.js';
 import type { UsageStatus } from '../accounting/usageEvent.js';
 import { auditSink } from '../accounts/audit.js';
-import { IdentityError, type Identity } from '../accounts/identity.js';
+import { effectivePlan, retentionDaysOf } from '../billing/plans.js';
+import { IdentityError, type Identity, type IdentityClaims } from '../accounts/identity.js';
 import {
   clearSessionCookies,
   csrfProtection,
@@ -74,12 +75,47 @@ export interface AccountsDeps {
   catalog: Catalog;
   /** Whether model "auto" (cost-aware routing) is configured. */
   routingConfigured: boolean;
+  /** Feature routes (billing, custom PII, SSO, contact) registered with the same guards. */
+  extensions?: ((kit: AccountsKit) => void)[];
+  /**
+   * Runs before a sign-in creates or updates the user. Throw an ApiError to refuse it. SSO uses
+   * it: an SSO provider may only sign in emails of a domain its own org verified. Without it,
+   * sign-ins through SSO providers (oidc.* / saml.*) are refused.
+   */
+  checkSignIn?: (claims: IdentityClaims) => Promise<void>;
+  /** Runs after a session is created (SSO joins an org here). Failures are logged, not thrown. */
+  afterSignIn?: (input: { user: User; signInProvider: string | null }) => Promise<void>;
   now?: () => number;
+}
+
+/** What feature modules get to add routes behind the accounts guards. */
+export interface AccountsKit {
+  /** No session, no CSRF (webhooks, public reads). Add your own checks. */
+  pub: Router;
+  /** /api/auth/*: per-IP limit and CSRF Origin check, no session. */
+  auth: Router;
+  /** /api/app/*: CSRF + session. Under `orgPath`, the membership is loaded (404 for non-members). */
+  app: Router;
+  /** /api/super/*: CSRF + session + live super-admin check. */
+  sup: Router;
+  orgPath: string;
+  org: (req: Request) => OrgMembership;
+  need: (req: Request, role: Role) => void;
+  /** Audit as the signed-in user (never fails the request). */
+  audit: (req: Request, entry: Omit<AuditEntry, 'actor' | 'ip'>) => Promise<void>;
+  /** Fixed-window limit; fails open if Redis is down. */
+  limit: (bucket: string, perWindow: number, windowMs: number) => Promise<void>;
+  requireVerified: (req: Request) => Promise<void>;
+  csrf: RequestHandler;
+  now: () => number;
 }
 
 export const INVITE_TTL_MS = 7 * 24 * 3600_000;
 /** Customers bring their own keys for real providers only. */
 const CUSTOMER_PROVIDERS = PROVIDERS.filter((p) => p !== 'mock');
+
+/** Identity Platform OIDC / SAML providers (SSO), as opposed to password, Google, GitHub. */
+export const isSsoProvider = (provider: string | null): boolean => provider !== null && /^(oidc|saml)\./.test(provider);
 
 const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
 
@@ -100,10 +136,14 @@ const ACCOUNTS_STATUS: Record<AccountsError['code'], (e: AccountsError) => ApiEr
   invite_email_mismatch: (e) => new ApiError(403, e.message, 'permission_error', 'invite_email_mismatch'),
   owner_required: () => apiErrors.forbidden('OWNER'),
   org_deleted: () => apiErrors.orgNotFound(),
+  member_limit: (e) => new ApiError(403, e.message, 'permission_error', 'member_limit'),
+  detector_limit: (e) => new ApiError(409, e.message, 'invalid_request_error', 'detector_limit'),
+  detector_name_taken: (e) => new ApiError(409, e.message, 'invalid_request_error', 'detector_name_taken', 'name'),
+  domain_taken: (e) => new ApiError(409, e.message, 'invalid_request_error', 'domain_taken', 'domain'),
 };
 
 /** Runs an AccountsStore call, mapping its refusals to API errors. */
-async function store<T>(work: Promise<T>): Promise<T> {
+export async function store<T>(work: Promise<T>): Promise<T> {
   try {
     return await work;
   } catch (err) {
@@ -115,7 +155,16 @@ async function store<T>(work: Promise<T>): Promise<T> {
 // ------------------------------------------------------------------ JSON shapes (snake_case)
 
 const userJson = (u: User) => ({ id: u.id, email: u.email, name: u.name, email_verified: u.emailVerified, created_at: u.createdAt.toISOString() });
-const orgJson = (t: Tenant) => ({ id: t.id, name: t.name, status: t.status, monthly_budget_usd: t.monthlyBudgetUsd, created_at: t.createdAt.toISOString() });
+const orgJson = (t: Tenant) => ({
+  id: t.id,
+  name: t.name,
+  status: t.status,
+  monthly_budget_usd: t.monthlyBudgetUsd,
+  plan: effectivePlan(t),
+  billing_plan: t.billingPlan,
+  plan_override: t.planOverride,
+  created_at: t.createdAt.toISOString(),
+});
 const orgMembershipJson = (m: OrgMembership) => ({ ...orgJson(m.org), role: m.role });
 const inviteJson = (i: Invite) => ({
   id: i.id,
@@ -276,6 +325,8 @@ export function accountsRouters(deps: AccountsDeps): Router[] {
         throw new ApiError(401, 'Sign in again to continue.', 'authentication_error', 'recent_sign_in_required');
       }
       if (!claims.email) throw errors.badRequest('Your sign-in provider did not share an email address. Use another sign-in method.', 'email_required');
+      if (deps.checkSignIn) await deps.checkSignIn(claims);
+      else if (isSsoProvider(claims.signInProvider)) throw new ApiError(403, 'Single sign-on is not enabled.', 'permission_error', 'sso_not_enabled');
       const user = await store(deps.accounts.upsertUser({ firebaseUid: claims.uid, email: claims.email, name: claims.name, emailVerified: claims.emailVerified }));
       if (user.disabledAt) throw sessionErrors.disabled();
       let cookie;
@@ -284,6 +335,11 @@ export function accountsRouters(deps: AccountsDeps): Router[] {
       } catch (err) {
         if (err instanceof IdentityError && err.reason === 'unavailable') throw sessionErrors.unavailable();
         throw new ApiError(401, 'The sign-in token is invalid or expired.', 'authentication_error', 'invalid_id_token');
+      }
+      if (deps.afterSignIn) {
+        await deps.afterSignIn({ user, signInProvider: claims.signInProvider }).catch((err: unknown) => {
+          deps.logger.warn({ error: err instanceof Error ? err.message : String(err) }, 'post sign-in step failed');
+        });
       }
       const csrfToken = setSessionCookies(res, cookie);
       res.json({ user: userJson(user), csrf_token: csrfToken, orgs: (await deps.accounts.listOrgs(user.id)).map(orgMembershipJson) });
@@ -517,7 +573,7 @@ export function accountsRouters(deps: AccountsDeps): Router[] {
         throw new ApiError(409, 'This person is already a member.', 'invalid_request_error', 'already_member', 'email');
       }
       const token = randomBytes(32).toString('base64url');
-      const invite = await deps.accounts.createInvite({ tenantId, email: body.email, role: body.role, tokenHash: hashToken(token), expiresAt: new Date(now() + INVITE_TTL_MS), invitedById: user.id });
+      const invite = await store(deps.accounts.createInvite({ tenantId, email: body.email, role: body.role, tokenHash: hashToken(token), expiresAt: new Date(now() + INVITE_TTL_MS), invitedById: user.id }));
       // The token travels in the fragment, so it never reaches server logs or Referer headers.
       const link = `${deps.webOrigins[0] ?? ''}/invite#token=${token}`;
       let emailed = false;
@@ -709,11 +765,13 @@ export function accountsRouters(deps: AccountsDeps): Router[] {
       const before = q.cursor ? decodeLogCursor(q.cursor) : null;
       if (q.cursor && !before) throw errors.badRequest('Invalid cursor.', 'invalid_request', 'cursor');
       const to = now();
+      // Never show more than the plan keeps (older events may be waiting for the retention job).
+      const retentionMs = retentionDaysOf(org(req).org, to) * 24 * 3600_000;
       let page;
       try {
         page = await deps.stats.logs({
           tenantId: org(req).tenantId,
-          from: to - RANGES[q.range],
+          from: to - Math.min(RANGES[q.range], retentionMs),
           to,
           statuses: q.status ? USAGE_STATUS_FILTERS[q.status] : [],
           model: q.model ?? null,
@@ -730,6 +788,7 @@ export function accountsRouters(deps: AccountsDeps): Router[] {
         object: 'list',
         data: page.rows.map(({ tenant_id: _tenant, ...row }) => row),
         next_cursor: page.next ? encodeLogCursor(page.next) : null,
+        retention_days: retentionDaysOf(org(req).org, to),
       });
     }),
   );
@@ -741,7 +800,7 @@ export function accountsRouters(deps: AccountsDeps): Router[] {
       const q = parse(statsQuery, req.query);
       if (!deps.stats) throw errors.unavailable('Usage statistics are unavailable. Please retry.', 'stats_unavailable');
       const to = now();
-      const from = to - Math.min(RANGES[q.range], MAX_RANGE_MS);
+      const from = to - Math.min(RANGES[q.range], MAX_RANGE_MS, retentionDaysOf(org(req).org, to) * 24 * 3600_000);
       const bucketSeconds = pickBucketSeconds(to - from);
       let stats;
       try {
@@ -750,7 +809,7 @@ export function accountsRouters(deps: AccountsDeps): Router[] {
         throw errors.unavailable('Usage statistics are unavailable. Please retry.', 'stats_unavailable');
       }
       const budget = { month: budgetMonth(to), spent_usd: await monthSpend('tenant', org(req).tenantId), monthly_budget_usd: org(req).org.monthlyBudgetUsd };
-      res.set('cache-control', 'no-store').json({ range: q.range, from: new Date(from).toISOString(), to: new Date(to).toISOString(), bucket_seconds: bucketSeconds, budget, ...stats });
+      res.set('cache-control', 'no-store').json({ range: q.range, from: new Date(from).toISOString(), to: new Date(to).toISOString(), bucket_seconds: bucketSeconds, retention_days: retentionDaysOf(org(req).org, to), budget, ...stats });
     }),
   );
 
@@ -785,6 +844,7 @@ export function accountsRouters(deps: AccountsDeps): Router[] {
       tenantCacheThreshold: m.org.cacheSimilarityThreshold,
       tenantPiiEnabled: m.org.piiEnabled,
       tenantPiiDetectors: m.org.piiDetectors,
+      tenantPlan: effectivePlan(m.org),
     };
     inspectChat(req);
     next();
@@ -899,5 +959,8 @@ export function accountsRouters(deps: AccountsDeps): Router[] {
     }),
   );
 
-  return [auth, app, sup];
+  const pub = Router();
+  const kit: AccountsKit = { pub, auth, app, sup, orgPath: o, org, need, audit, limit, requireVerified, csrf, now };
+  for (const extend of deps.extensions ?? []) extend(kit);
+  return [pub, auth, app, sup];
 }

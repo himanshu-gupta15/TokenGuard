@@ -18,6 +18,9 @@ import { PrismaAccountsStore } from './accounts/prismaStore.js';
 import { createLifecycle, gracefulShutdown } from './lifecycle.js';
 import { createLogger } from './logger.js';
 import { initSentry } from './observability/sentry.js';
+import { PrismaBillingStore } from './billing/prismaStore.js';
+import { RedisJobLock, runRetention, Scheduler, type Job } from './jobs/scheduler.js';
+import { ResendMailer } from './notify/mailer.js';
 
 function readConfig(): Config {
   try {
@@ -73,9 +76,15 @@ function main(): void {
         store: new PrismaAccountsStore(prisma),
       }
     : undefined;
+  const mailer = config.RESEND_API_KEY && config.EMAIL_FROM ? new ResendMailer({ apiKey: config.RESEND_API_KEY, from: config.EMAIL_FROM, baseUrl: config.RESEND_API_URL }) : null;
+  if (!mailer && config.FIREBASE_PROJECT_ID) logger.warn('RESEND_API_KEY is not set: invitation, billing and contact emails are not sent');
+  if (config.RAZORPAY_KEY_ID) logger.info({ mode: config.RAZORPAY_KEY_ID.startsWith('rzp_live_') ? 'live' : 'test' }, 'razorpay billing configured');
   if (config.FIREBASE_AUTH_EMULATOR_HOST) logger.warn({ host: config.FIREBASE_AUTH_EMULATOR_HOST }, 'using the Firebase Auth Emulator (development only)');
-  const gateway = createGateway(config, new PrismaStore(prisma), keyCache, logger, {
+  const tenantStore = new PrismaStore(prisma);
+  const gateway = createGateway(config, tenantStore, keyCache, logger, {
     accounts,
+    billing: accounts ? { store: new PrismaBillingStore(prisma) } : undefined,
+    mailer,
     streams: lifecycle,
     accounting: {
       rateLimiter: new RedisRateLimiter(redis),
@@ -110,6 +119,15 @@ function main(): void {
     ],
   });
 
+  // Billing reconcile (hourly) and usage retention (daily): one instance runs each, via a Redis lock.
+  const jobs: Job[] = [];
+  const billing = gateway.billing;
+  if (billing) jobs.push({ name: 'billing-reconcile', intervalMs: 3600_000, run: () => billing.reconcileAll() });
+  // Plan retention applies to the web app's orgs; a gateway without accounts keeps everything.
+  if (config.FIREBASE_PROJECT_ID) jobs.push({ name: 'usage-retention', intervalMs: 24 * 3600_000, run: () => runRetention(tenantStore, usageStore, Date.now()) });
+  const scheduler = new Scheduler(jobs, new RedisJobLock(redis), logger);
+  if (config.JOBS_ENABLED && jobs.length > 0) scheduler.start();
+
   const server = app.listen(config.PORT, config.HOST, () => {
     logger.info({ host: config.HOST, port: config.PORT, env: config.NODE_ENV }, 'tokenguard listening');
   });
@@ -135,6 +153,7 @@ function main(): void {
       logger,
       timeoutMs: config.SHUTDOWN_TIMEOUT_MS,
       hooks: [
+        { name: 'jobs', run: async () => scheduler.stop() },
         // Runs after the HTTP server drained, so no stream still needs a provider connection.
         { name: 'provider-connections', run: () => gateway.agent.close() },
         // Writes buffered usage to ClickHouse, spilling the rest to Redis: must run before Redis closes.

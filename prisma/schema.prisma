@@ -17,6 +17,17 @@ enum TenantStatus {
   DISABLED
 }
 
+enum Plan {
+  FREE
+  TEAM
+  ENTERPRISE
+}
+
+enum BillingPlan {
+  FREE
+  TEAM
+}
+
 model Tenant {
   id                       String               @id @default(uuid())
   name                     String
@@ -33,10 +44,22 @@ model Tenant {
   updatedAt                DateTime             @updatedAt
   /// Set when the organization was deleted (the tenant is also DISABLED). Rows are kept for audit.
   deletedAt                DateTime?
+  /// What billing grants; kept in step with the subscription (webhooks, reconcile job).
+  billingPlan              BillingPlan          @default(FREE)
+  /// Set by a super admin (Enterprise or a manual plan); wins over billingPlan.
+  planOverride             Plan?
+  /// After a downgrade, the longer retention kept until retentionKeepUntil (warning period).
+  retentionKeepDays        Int?
+  retentionKeepUntil       DateTime?
   apiKeys                  ApiKey[]
   credentials              ProviderCredential[]
   memberships              Membership[]
   invites                  Invite[]
+  subscriptions            Subscription[]
+  payments                 Payment[]
+  customPiiDetectors       CustomPiiDetector[]
+  ssoDomains               SsoDomain[]
+  ssoConnection            SsoConnection?
 }
 
 model ApiKey {
@@ -209,4 +232,144 @@ model AuditLog {
 
   @@index([tenantId, seq])
   @@index([actorUserId, seq])
+}
+
+// ---------------------------------------------------------------- Billing (Phase 11)
+
+/// A Razorpay subscription. At most one live (not cancelled/completed/expired) per org: partial
+/// unique index "Subscription_one_live_per_tenant" in the migration.
+model Subscription {
+  id                     String    @id @default(uuid())
+  tenantId               String
+  tenant                 Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  /// NULL only while status is "creating" (the Razorpay call is in flight).
+  razorpaySubscriptionId String?   @unique
+  razorpayPlanId         String
+  /// monthly | yearly
+  interval               String
+  /// creating | created | authenticated | active | pending | halted | paused | cancelled | completed | expired
+  status                 String
+  currentStart           DateTime?
+  currentEnd             DateTime?
+  cancelAtPeriodEnd      Boolean   @default(false)
+  /// A monthly <-> yearly change scheduled for the next cycle.
+  pendingInterval        String?
+  /// Set at the first failed renewal: Team stays until then.
+  graceUntil             DateTime?
+  graceNotifiedAt        DateTime?
+  /// Time of the newest event applied (Razorpay created_at), for out-of-order delivery.
+  lastEventAt            DateTime?
+  endedAt                DateTime?
+  createdById            String?
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
+  payments               Payment[]
+
+  @@index([tenantId, createdAt])
+}
+
+/// Razorpay webhook events already processed (idempotency).
+model BillingEvent {
+  id         String   @id
+  type       String
+  eventAt    DateTime
+  /// applied | stale | ignored | unknown_subscription
+  outcome    String
+  tenantId   String?
+  receivedAt DateTime @default(now())
+}
+
+/// A payment for a subscription. Captured payments get an invoice number (no gaps: see InvoiceCounter).
+model Payment {
+  id                String       @id @default(uuid())
+  tenantId          String
+  tenant            Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  subscriptionId    String
+  subscription      Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  razorpayPaymentId String       @unique
+  razorpayInvoiceId String?
+  invoiceNumber     String?      @unique
+  /// Paise (integer).
+  amountPaise       Int
+  currency          String
+  /// captured | failed | refunded
+  status            String
+  method            String?
+  interval          String
+  periodStart       DateTime?
+  periodEnd         DateTime?
+  paidAt            DateTime
+  createdAt         DateTime     @default(now())
+
+  @@index([tenantId, paidAt])
+}
+
+/// Last invoice number used per year, incremented inside the payment's transaction (no gaps).
+model InvoiceCounter {
+  year Int @id
+  last Int
+}
+
+/// An org's own PII detector (Team plan): an RE2 pattern with examples it was tested against.
+model CustomPiiDetector {
+  id              String   @id @default(uuid())
+  tenantId        String
+  tenant          Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  /// Upper case, used in placeholders: [[PII_CUSTOM_<NAME>_1]].
+  name            String
+  pattern         String
+  caseInsensitive Boolean  @default(false)
+  shouldMatch     String[]
+  shouldNotMatch  String[]
+  enabled         Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@unique([tenantId, name])
+}
+
+/// A domain an org claims for SSO, proven with a DNS TXT record. A domain can be verified for
+/// one org only: partial unique index on domain WHERE verifiedAt IS NOT NULL (migration).
+model SsoDomain {
+  id                String    @id @default(uuid())
+  tenantId          String
+  tenant            Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  /// Lower case.
+  domain            String
+  verificationToken String
+  verifiedAt        DateTime?
+  createdAt         DateTime  @default(now())
+
+  @@unique([tenantId, domain])
+}
+
+/// The org's Identity Platform provider (OIDC or SAML). Client secrets stay in Identity Platform.
+model SsoConnection {
+  tenantId    String   @id
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  providerId  String   @unique
+  /// oidc | saml
+  type        String
+  displayName String
+  enabled     Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+/// An Enterprise "Contact sales" request.
+model ContactRequest {
+  id              String   @id @default(uuid())
+  name            String
+  email           String
+  company         String
+  teamSize        String
+  monthlyRequests String
+  message         String
+  /// SHA-256 of the sender IP (abuse checks), never the IP itself.
+  ipHash          String?
+  /// new | handled
+  status          String   @default("new")
+  createdAt       DateTime @default(now())
+
+  @@index([createdAt])
 }

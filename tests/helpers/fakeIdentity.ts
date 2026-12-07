@@ -3,7 +3,7 @@
  * that the db suite checks against the real Auth Emulator: revoked, disabled and deleted users
  * fail session verification; claims are frozen in a session; custom claims are read live.
  */
-import { IdentityError, type Identity, type IdentityClaims, type IdentityUser } from '../../src/accounts/identity.js';
+import { IdentityError, type Identity, type IdentityClaims, type IdentityUser, type SsoProviderConfig } from '../../src/accounts/identity.js';
 
 interface FakeUser {
   uid: string;
@@ -21,6 +21,8 @@ export class FakeIdentity implements Identity {
   readonly users = new Map<string, FakeUser>();
   /** Simulates Firebase being unreachable. */
   down = false;
+  /** Identity Platform SSO providers (OIDC/SAML) by provider id. */
+  readonly ssoProviders = new Map<string, SsoProviderConfig>();
   private seq = 0;
   constructor(private readonly now: () => number = Date.now) {}
 
@@ -112,5 +114,15 @@ export class FakeIdentity implements Identity {
 
   async findUidByEmail(email: string): Promise<string | null> {
     return [...this.users.values()].find((u) => u.email?.toLowerCase() === email.toLowerCase())?.uid ?? null;
+  }
+
+  async upsertSsoProvider(config: SsoProviderConfig): Promise<void> {
+    if (this.down) throw new IdentityError('unavailable', 'unavailable');
+    this.ssoProviders.set(config.providerId, { ...config });
+  }
+
+  async deleteSsoProvider(providerId: string): Promise<void> {
+    if (this.down) throw new IdentityError('unavailable', 'unavailable');
+    this.ssoProviders.delete(providerId);
   }
 }

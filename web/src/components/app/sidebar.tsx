@@ -2,9 +2,10 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
-import { Activity, BarChart3, Check, ChevronsUpDown, KeyRound, LogOut, Menu, MessageSquare, Plug, Settings, Shield, Users } from "lucide-react";
+import { Activity, BarChart3, Check, ChevronsUpDown, CreditCard, KeyRound, LogOut, Menu, MessageSquare, Plug, Settings, Shield, Users } from "lucide-react";
 import { useMe } from "@/components/app/me-context";
 import { useOrg } from "@/components/app/org-context";
+import { PlanBanners } from "@/components/billing/plan-banners";
 import { Logo } from "@/components/logo";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
@@ -21,6 +22,7 @@ const NAV = [
   { href: "/usage", label: "Usage logs", icon: Activity },
   { href: "/provider-keys", label: "Provider keys", icon: Plug },
   { href: "/team", label: "Team", icon: Users },
+  { href: "/billing", label: "Billing", icon: CreditCard },
   { href: "/settings", label: "Settings", icon: Settings },
 ];
 
@@ -171,6 +173,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             This organization is disabled: its API keys and the playground don&apos;t work. Contact support.
           </div>
         ) : null}
+        <PlanBanners />
         <main id="main" className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 md:px-8">
           {children}
         </main>

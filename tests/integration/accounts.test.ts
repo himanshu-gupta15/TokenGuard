@@ -296,7 +296,10 @@ describe('invites', () => {
     const orgId = await newOrg(owner);
     const res = await owner.post(`/api/app/orgs/${orgId}/invites`, { email: 'Zed@Example.com', role: 'ADMIN' });
     expect(res.status).toBe(201);
-    expect(res.body).toMatchObject({ email: 'zed@example.com', role: 'ADMIN', emailed: false });
+    expect(res.body).toMatchObject({ email: 'zed@example.com', role: 'ADMIN', emailed: true });
+    // The link goes out by email too (the mailer is the in-memory one in tests).
+    expect(gw.mailer.byTag('invite').at(-1)).toMatchObject({ to: 'zed@example.com' });
+    expect(gw.mailer.byTag('invite').at(-1)?.text).toContain(res.body.invite_url);
     expect(res.body.invite_url).toMatch(new RegExp(`^${WEB_ORIGIN}/invite#token=[A-Za-z0-9_-]{43}$`));
     const token = new URL(res.body.invite_url).hash.replace('#token=', '');
     // Only the hash is stored.

@@ -154,6 +154,7 @@ export function demoRouter(deps: DemoDeps): Router {
         tenantBudgetUsd: tenant.monthlyBudgetUsd,
         tenantCacheThreshold: tenant.cacheSimilarityThreshold,
         tenantPiiEnabled: true,
+        tenantPlan: 'free',
         tenantPiiDetectors: [],
       };
       inspectChat(req);

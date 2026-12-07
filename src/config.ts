@@ -1,5 +1,6 @@
 import { isIP } from 'node:net';
 import { z } from 'zod';
+import { DEFAULT_TEAM_PRICES } from './billing/plans.js';
 import { PII_TYPES } from './pii/detectors.js';
 
 /** Parses sizes like "2mb", "512kb", "100" (bytes) into a byte count. */
@@ -275,7 +276,62 @@ const envSchema = z.object({
   DEMO_MAX_PROMPT_CHARS: z.coerce.number().int().positive().max(32_000).default(2000),
   /** Monthly spend cap of the demo org, in USD. */
   DEMO_MONTHLY_BUDGET_USD: z.coerce.number().positive().max(10_000).default(5),
+
+  // --- Plans and billing (Phase 11): Razorpay Subscriptions ---
+  /** Team plan prices in paise (₹1 = 100 paise). Razorpay plans must charge the same. */
+  PLAN_TEAM_MONTHLY_PAISE: z.coerce.number().int().positive().max(100_000_000).default(DEFAULT_TEAM_PRICES.monthly),
+  PLAN_TEAM_YEARLY_PAISE: z.coerce.number().int().positive().max(1_000_000_000).default(DEFAULT_TEAM_PRICES.yearly),
+  /** rzp_test_… (test mode) or rzp_live_…. All Razorpay settings unset = billing off. */
+  RAZORPAY_KEY_ID: z.string().regex(/^rzp_(test|live)_[A-Za-z0-9]{6,40}$/, 'must look like rzp_test_… or rzp_live_…').optional(),
+  RAZORPAY_KEY_SECRET: z.string().min(8, 'must be at least 8 characters').optional(),
+  RAZORPAY_WEBHOOK_SECRET: z.string().min(8, 'must be at least 8 characters').optional(),
+  RAZORPAY_PLAN_TEAM_MONTHLY: z.string().regex(/^plan_[A-Za-z0-9]{6,40}$/, 'must be a Razorpay plan id (plan_…)').optional(),
+  RAZORPAY_PLAN_TEAM_YEARLY: z.string().regex(/^plan_[A-Za-z0-9]{6,40}$/, 'must be a Razorpay plan id (plan_…)').optional(),
+  RAZORPAY_API_URL: z.url({ protocol: /^https?$/ }).default('https://api.razorpay.com/v1'),
+  /** Live keys (rzp_live_…) take real money: refused unless this is set on purpose. */
+  RAZORPAY_LIVE_MODE: z.stringbool().default(false),
+  /** Printed on invoices. With a GSTIN the invoice shows the 18% GST breakup. */
+  BILLING_LEGAL_NAME: z.string().trim().min(1).max(200).default('TokenGuard'),
+  BILLING_ADDRESS: z.string().trim().max(500).optional(),
+  BILLING_GSTIN: z.string().regex(/^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]$/, 'must be a 15-character GSTIN').optional(),
+  /** Runs the billing reconcile (hourly) and usage retention (daily) jobs in this process. */
+  JOBS_ENABLED: z.stringbool().default(true),
+
+  // --- Email (Resend). Unset = no email; links are shown instead and nothing fails. ---
+  RESEND_API_KEY: z.string().regex(/^re_[A-Za-z0-9_]{8,}$/, 'must be a Resend API key (re_…)').optional(),
+  RESEND_API_URL: z.url({ protocol: /^https?$/ }).default('https://api.resend.com'),
+  /** Sender, e.g. "TokenGuard <noreply@example.com>" (the domain must be verified in Resend). */
+  EMAIL_FROM: z.string().trim().min(3).max(200).optional(),
+  /** Where Enterprise contact requests are sent. */
+  SALES_NOTIFY_EMAIL: z.email().optional(),
+
+  // --- Enterprise contact form ---
+  CONTACT_PER_HOUR: z.coerce.number().int().positive().max(100).default(3),
+  CONTACT_PER_DAY: z.coerce.number().int().positive().max(1000).default(10),
+
+  // --- SSO (Identity Platform OIDC/SAML), off by default ---
+  SSO_ENABLED: z.stringbool().default(false),
 }).superRefine((env, ctx) => {
+  const razorpay = ['RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET', 'RAZORPAY_WEBHOOK_SECRET', 'RAZORPAY_PLAN_TEAM_MONTHLY', 'RAZORPAY_PLAN_TEAM_YEARLY'] as const;
+  const set = razorpay.filter((k) => env[k] !== undefined);
+  if (set.length > 0 && set.length < razorpay.length) {
+    for (const k of razorpay.filter((name) => env[name] === undefined)) ctx.addIssue({ code: 'custom', path: [k], message: 'is required when any RAZORPAY_* setting is set' });
+  }
+  if (set.length === razorpay.length && env.RAZORPAY_PLAN_TEAM_MONTHLY === env.RAZORPAY_PLAN_TEAM_YEARLY) {
+    ctx.addIssue({ code: 'custom', path: ['RAZORPAY_PLAN_TEAM_YEARLY'], message: 'must differ from RAZORPAY_PLAN_TEAM_MONTHLY' });
+  }
+  const live = env.RAZORPAY_KEY_ID?.startsWith('rzp_live_') ?? false;
+  if (live && !env.RAZORPAY_LIVE_MODE) {
+    ctx.addIssue({ code: 'custom', path: ['RAZORPAY_KEY_ID'], message: 'is a live key; set RAZORPAY_LIVE_MODE=true to charge real payments' });
+  }
+  if (!live && env.RAZORPAY_LIVE_MODE) {
+    ctx.addIssue({ code: 'custom', path: ['RAZORPAY_LIVE_MODE'], message: 'needs a live RAZORPAY_KEY_ID (rzp_live_…)' });
+  }
+  if (set.length > 0 && !env.FIREBASE_PROJECT_ID) {
+    ctx.addIssue({ code: 'custom', path: ['FIREBASE_PROJECT_ID'], message: 'is required for billing (only signed-in org owners can subscribe)' });
+  }
+  if (env.RESEND_API_KEY && !env.EMAIL_FROM) ctx.addIssue({ code: 'custom', path: ['EMAIL_FROM'], message: 'is required when RESEND_API_KEY is set' });
+  if (env.SSO_ENABLED && !env.FIREBASE_PROJECT_ID) ctx.addIssue({ code: 'custom', path: ['FIREBASE_PROJECT_ID'], message: 'is required when SSO_ENABLED is on' });
   if (env.DEMO_MODE && env.WEB_ORIGINS.length === 0) {
     ctx.addIssue({ code: 'custom', path: ['WEB_ORIGINS'], message: 'is required when DEMO_MODE is on (the demo only answers the web app)' });
   }

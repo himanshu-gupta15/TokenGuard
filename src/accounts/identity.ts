@@ -49,7 +49,15 @@ export interface Identity {
   deleteUser(uid: string): Promise<void>;
   setSuperAdmin(uid: string, enabled: boolean): Promise<void>;
   findUidByEmail(email: string): Promise<string | null>;
+  /** Creates or updates an Identity Platform OIDC/SAML provider (SSO). Needs Identity Platform. */
+  upsertSsoProvider(config: SsoProviderConfig): Promise<void>;
+  /** Removes it; a provider that does not exist is not an error. */
+  deleteSsoProvider(providerId: string): Promise<void>;
 }
+
+export type SsoProviderConfig =
+  | { type: 'oidc'; providerId: string; displayName: string; issuer: string; clientId: string; clientSecret: string }
+  | { type: 'saml'; providerId: string; displayName: string; idpEntityId: string; ssoUrl: string; x509Certificates: string[]; rpEntityId: string; callbackUrl: string };
 
 const claims = (d: DecodedIdToken): IdentityClaims => ({
   uid: d.uid,
@@ -158,6 +166,45 @@ export class FirebaseIdentity implements Identity {
       const failure = identityFailure(err);
       if (failure.reason === 'not_found') return null;
       throw failure;
+    }
+  }
+
+  async upsertSsoProvider(config: SsoProviderConfig): Promise<void> {
+    const body =
+      config.type === 'oidc'
+        ? { providerId: config.providerId, displayName: config.displayName, enabled: true, issuer: config.issuer, clientId: config.clientId, clientSecret: config.clientSecret, responseType: { code: true, idToken: false } }
+        : {
+            providerId: config.providerId,
+            displayName: config.displayName,
+            enabled: true,
+            idpEntityId: config.idpEntityId,
+            ssoURL: config.ssoUrl,
+            x509Certificates: config.x509Certificates,
+            rpEntityId: config.rpEntityId,
+            callbackURL: config.callbackUrl,
+          };
+    await this.call(async () => {
+      try {
+        await this.auth.getProviderConfig(config.providerId);
+      } catch (err) {
+        if (identityFailure(err).reason === 'not_found' || String((err as { code?: unknown }).code ?? '').includes('not-found')) {
+          await this.auth.createProviderConfig(body);
+          return;
+        }
+        throw err;
+      }
+      const { providerId: _id, ...update } = body;
+      await this.auth.updateProviderConfig(config.providerId, update);
+    });
+  }
+
+  async deleteSsoProvider(providerId: string): Promise<void> {
+    try {
+      await this.auth.deleteProviderConfig(providerId);
+    } catch (err) {
+      const code = String((err as { code?: unknown }).code ?? '');
+      if (code.includes('not-found')) return;
+      throw identityFailure(err);
     }
   }
 }

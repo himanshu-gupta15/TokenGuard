@@ -12,6 +12,7 @@
  */
 import type { Redis } from 'ioredis';
 import { z } from 'zod';
+import { PLAN_IDS } from '../billing/plans.js';
 
 export const cachedKeySchema = z.object({
   keyId: z.string(),
@@ -32,6 +33,7 @@ export const cachedKeySchema = z.object({
   tenantCacheThreshold: z.number().nullable(),
   tenantPiiEnabled: z.boolean().nullable(),
   tenantPiiDetectors: z.array(z.string()),
+  tenantPlan: z.enum(PLAN_IDS),
 });
 export type CachedKey = z.infer<typeof cachedKeySchema>;
 

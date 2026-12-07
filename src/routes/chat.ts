@@ -37,8 +37,7 @@ import type { StreamRegistry } from '../lifecycle.js';
 import type { Adapters, ProviderRegistry } from '../providers/registry.js';
 import { ProviderError, type ChatChunk, type ChatCompletion, type ChatStream, type ProviderTarget } from '../providers/types.js';
 import type { CircuitBreaker } from '../reliability/circuitBreaker.js';
-import { piiTypesFor, redactChatRequest, restoreCompletion } from '../pii/chat.js';
-import type { PiiType } from '../pii/detectors.js';
+import { piiSessionFor, redactChatRequest, restoreCompletion, type PiiDeps } from '../pii/chat.js';
 import { PiiSession } from '../pii/session.js';
 import { ChunkRestorer } from '../pii/streamRestorer.js';
 import { FallbackError, lastCalledProvider, runWithFallback, type FallbackSuccess, type RouteLog } from '../reliability/fallback.js';
@@ -73,7 +72,7 @@ export interface ChatDeps {
   streams?: StreamRegistry;
   accounting: ChatAccounting;
   cache: CacheService;
-  pii: { enabled: boolean; detectors: readonly PiiType[] };
+  pii: PiiDeps;
   routing: { tiers: TierModels; classifier: RouteClassifier };
   /** DEBUG_LOG_PROMPTS: log the (redacted) messages at debug level. */
   logPrompts?: boolean;
@@ -412,9 +411,7 @@ export function chatHandler(deps: ChatDeps): RequestHandler {
       const parsed = parseChatRequest(req.body);
 
       // PII: everything after this line (cache, providers, logs) sees only placeholders.
-      const pii = new PiiSession(
-        piiTypesFor({ tenantEnabled: auth.tenantPiiEnabled, tenantDetectors: auth.tenantPiiDetectors, defaultEnabled: deps.pii.enabled, defaultDetectors: deps.pii.detectors }),
-      );
+      const pii = await piiSessionFor(auth, deps.pii);
       const request = redactChatRequest(parsed, pii);
       const inspection = inspected.get(req);
       if (inspection) inspection.messages = request.messages;

@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 
 const REQUEST_HEADERS = ["accept", "content-type", "cookie", "origin", "referer", "user-agent", "x-csrf-token", "x-request-id"];
 
-const RESPONSE_HEADERS = /^(content-type|cache-control|retry-after|x-request-id|x-tokenguard-.+|x-ratelimit-.+)$/i;
+const RESPONSE_HEADERS = /^(content-type|content-disposition|cache-control|retry-after|x-request-id|x-tokenguard-.+|x-ratelimit-.+)$/i;
 
 async function proxy(req: NextRequest): Promise<Response> {
   const target = new URL(`${gatewayUrl()}${req.nextUrl.pathname}${req.nextUrl.search}`);

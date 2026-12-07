@@ -57,6 +57,42 @@ ORDER BY (tenant_id, timestamp, request_id)
 SETTINGS non_replicated_deduplication_window = ${DEDUP_WINDOW}`;
 }
 
+/**
+ * Daily spend per (tenant, key, day), written by the retention job just before it deletes those
+ * days' events, so month-to-date spend stays exact after deletion. ReplacingMergeTree keeps the
+ * row with the most requests: re-running a rollup, even after a partial delete, never replaces
+ * a complete day with a smaller one.
+ */
+export function spendDailyDdl(database: string): string {
+  return `
+CREATE TABLE IF NOT EXISTS ${database}.usage_spend_daily (
+  tenant_id String,
+  key_id String,
+  day Date,
+  cost_usd Decimal(18, 9),
+  requests UInt64
+)
+ENGINE = ReplacingMergeTree(requests)
+ORDER BY (tenant_id, key_id, day)`;
+}
+
+/** Retention per org: `defaultDays` for every org not listed in `overrides`. */
+export interface RetentionPlan {
+  defaultDays: number;
+  overrides: { tenantId: string; days: number }[];
+}
+
+export interface RetentionTarget {
+  /** Rolls up, then deletes, events older than each org's retention (whole UTC days). */
+  applyRetention(plan: RetentionPlan, now: number): Promise<void>;
+}
+
+/** Start of the UTC day `days` days before `now`'s day: events before it are deleted. */
+export const retentionCutoff = (now: number, days: number): number => {
+  const d = new Date(now);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - days * 24 * 3600_000;
+};
+
 const IDENTIFIER = /^[A-Za-z0-9_]{1,64}$/;
 
 export function createClickHouse(options: ClickHouseOptions): ClickHouseClient {
@@ -79,6 +115,7 @@ export async function ensureClickHouseSchema(options: ClickHouseOptions): Promis
   try {
     await admin.command({ query: `CREATE DATABASE IF NOT EXISTS ${options.database}` });
     await admin.command({ query: usageEventsDdl(options.database) });
+    await admin.command({ query: spendDailyDdl(options.database) });
   } finally {
     await admin.close();
   }
@@ -94,7 +131,7 @@ export interface SpendSource {
 }
 
 /** Writes batches and answers spend queries. Creates the schema lazily on first use. */
-export class ClickHouseUsageStore implements UsageSink, SpendSource, StatsSource {
+export class ClickHouseUsageStore implements UsageSink, SpendSource, StatsSource, RetentionTarget {
   private schemaReady: Promise<void> | null = null;
 
   constructor(
@@ -123,16 +160,46 @@ export class ClickHouseUsageStore implements UsageSink, SpendSource, StatsSource
   async spendMicros(kind: BudgetScopeKind, id: string, start: number, end: number): Promise<number> {
     await this.ensureSchema();
     const column = kind === 'key' ? 'key_id' : 'tenant_id';
+    // Events in range, plus rolled-up days whose events retention already deleted (days before
+    // the scope's oldest remaining event). Budget ranges are whole UTC months, so whole days.
     const result = await this.client.query({
-      query: `SELECT toString(sum(cost_usd)) AS spent FROM usage_events
-              WHERE ${column} = {id:String} AND timestamp >= fromUnixTimestamp64Milli({start:Int64})
-                AND timestamp < fromUnixTimestamp64Milli({end:Int64})`,
+      query: `SELECT toString(
+                (SELECT sum(cost_usd) FROM usage_events
+                  WHERE ${column} = {id:String} AND timestamp >= fromUnixTimestamp64Milli({start:Int64})
+                    AND timestamp < fromUnixTimestamp64Milli({end:Int64}))
+                + (SELECT sum(cost_usd) FROM usage_spend_daily FINAL
+                  WHERE ${column} = {id:String}
+                    AND day >= toDate(fromUnixTimestamp64Milli({start:Int64}, 'UTC'))
+                    AND day < toDate(fromUnixTimestamp64Milli({end:Int64}, 'UTC'))
+                    AND day < ifNull((SELECT toDate(minOrNull(timestamp), 'UTC') FROM usage_events WHERE ${column} = {id:String}), toDate('2149-06-06')))
+              ) AS spent`,
       query_params: { id, start, end },
       format: 'JSONEachRow',
     });
     const rows = await result.json<{ spent: string }>();
     const usd = Number(rows[0]?.spent ?? '0');
     return Math.max(0, Math.ceil(usd * 1_000_000 - 1e-6));
+  }
+
+  async applyRetention(plan: RetentionPlan, now: number): Promise<void> {
+    await this.ensureSchema();
+    const groups = new Map<number, string[]>();
+    for (const o of plan.overrides) if (o.days !== plan.defaultDays) groups.set(o.days, [...(groups.get(o.days) ?? []), o.tenantId]);
+    const listed = [...groups.values()].flat();
+    const run = async (where: string, params: Record<string, unknown>, days: number) => {
+      const cutoff = retentionCutoff(now, days);
+      const scope = `${where} AND timestamp < fromUnixTimestamp64Milli({cutoff:Int64})`;
+      const query_params = { ...params, cutoff };
+      await this.client.command({
+        query: `INSERT INTO usage_spend_daily (tenant_id, key_id, day, cost_usd, requests)
+                SELECT tenant_id, key_id, toDate(timestamp, 'UTC') AS day, sum(cost_usd), count()
+                FROM usage_events WHERE ${scope} GROUP BY tenant_id, key_id, day`,
+        query_params,
+      });
+      await this.client.command({ query: `DELETE FROM usage_events WHERE ${scope}`, query_params, clickhouse_settings: { lightweight_deletes_sync: '2' } });
+    };
+    for (const [days, ids] of groups) await run('tenant_id IN {ids:Array(String)}', { ids }, days);
+    await run(listed.length > 0 ? 'tenant_id NOT IN {ids:Array(String)}' : '1 = 1', { ids: listed }, plan.defaultDays);
   }
 
   async stats(query: StatsQuery): Promise<UsageStats> {

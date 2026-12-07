@@ -14,6 +14,8 @@ export interface OpenAIErrorBody {
     type: ApiErrorType;
     param: string | null;
     code: string | null;
+    /** Extra structured information for some errors (e.g. a failed detector test). */
+    details?: Record<string, unknown>;
   };
 }
 
@@ -26,13 +28,14 @@ export class ApiError extends Error {
     public readonly code: string | null = null,
     public readonly param: string | null = null,
     public readonly headers: Record<string, string> = {},
+    public readonly details: Record<string, unknown> | null = null,
   ) {
     super(message);
     this.name = 'ApiError';
   }
 
   toBody(): OpenAIErrorBody {
-    return { error: { message: this.message, type: this.type, param: this.param, code: this.code } };
+    return { error: { message: this.message, type: this.type, param: this.param, code: this.code, ...(this.details ? { details: this.details } : {}) } };
   }
 }
 

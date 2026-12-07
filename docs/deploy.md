@@ -211,6 +211,35 @@ A playground on the website that works without signing in.
 3. The demo runs on an organization called "Public demo", created on first use. It uses the gateway-wide provider keys. To stop the demo at once, disable that org in `/admin`. To switch the demo off for good, set `DEMO_MODE=false` and redeploy.
 4. The landing page shows **Try it live** within a minute of the gateway reporting the demo as on.
 
-## 12. Before you announce it
+## 12. Billing, email and SSO (optional)
+
+Without the `RAZORPAY_*` variables, billing is off: the pricing page shows the plans, and "Upgrade" explains that billing is not set up.
+
+**Razorpay (test mode first)**
+
+1. Create a Razorpay account. In **Test mode**, go to **Account & Settings → API keys** and generate a key. Set `RAZORPAY_KEY_ID` (`rzp_test_…`) and `RAZORPAY_KEY_SECRET` on the gateway.
+2. Create the plans: run `node dist/cli/billingPlans.js` in the gateway's shell (or `npm run billing:plans` locally with the same keys). Set the two `RAZORPAY_PLAN_TEAM_MONTHLY` / `RAZORPAY_PLAN_TEAM_YEARLY` lines it prints.
+3. **Webhooks → Add new webhook:** URL `https://api.example.com/api/billing/razorpay/webhook`, a long random secret, and every `subscription.*` event. Set the same secret as `RAZORPAY_WEBHOOK_SECRET`.
+4. Set `BILLING_LEGAL_NAME`, `BILLING_ADDRESS` and, if registered, `BILLING_GSTIN` (printed on invoices).
+5. Redeploy and try it: upgrade with a [Razorpay test card](https://razorpay.com/docs/payments/payments/test-card-details/), check that the org is on Team, download the invoice, switch interval, cancel. In the Razorpay dashboard you can also see each webhook delivery and its response.
+
+**Going live** (only when you mean to charge): activate the Razorpay account (KYC). Then, in Live mode, repeat steps 1–3 with live keys, plans and webhook, and set `RAZORPAY_LIVE_MODE=true`. The gateway refuses live keys without that flag, and the flag without live keys.
+
+**Email (Resend)**
+
+1. Create a Resend account, add and verify your sending domain (DNS records).
+2. Create an API key with sending access. Set `RESEND_API_KEY`, `EMAIL_FROM` (for example `TokenGuard <noreply@example.com>`) and `SALES_NOTIFY_EMAIL` (where "Contact sales" requests go).
+
+Without Resend, nothing is emailed: invite links are shown in the app, and contact requests are only in `/admin/contact`.
+
+**SSO**
+
+1. In the Firebase console, upgrade Authentication to **Identity Platform** (needs a billing account on the project).
+2. Set `SSO_ENABLED=true` on the gateway and `NEXT_PUBLIC_SSO_ENABLED=true` on the web app (a build-time value: redeploy).
+3. Each Team owner then verifies their domain and connects their provider in **Settings**.
+
+**Jobs.** With `JOBS_ENABLED=true` (the default), the gateway runs the hourly billing reconcile and the daily usage retention. A Redis lock makes sure one instance runs each job at a time.
+
+## 13. Before you announce it
 
 Go through the [production checklist in the README](../README.md#production-checklist).

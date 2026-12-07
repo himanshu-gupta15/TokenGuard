@@ -16,6 +16,10 @@ export interface OrgSummary {
   monthly_budget_usd: number | null;
   created_at: string;
   role: Role;
+  /** The plan in force (Phase 11). */
+  plan: "free" | "team" | "enterprise";
+  billing_plan: "free" | "team";
+  plan_override: "free" | "team" | "enterprise" | null;
 }
 
 export interface Me {
@@ -180,6 +184,9 @@ export interface AdminOrg {
   monthly_budget_usd: number | null;
   created_at: string;
   deleted_at: string | null;
+  plan: "free" | "team" | "enterprise";
+  billing_plan: "free" | "team";
+  plan_override: "free" | "team" | "enterprise" | null;
 }
 
 export interface List<T> {

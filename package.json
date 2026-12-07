@@ -23,6 +23,7 @@
     "db:migrate": "prisma migrate deploy",
     "db:seed": "tsx src/cli/seed.ts",
     "accounts:superadmin": "tsx src/cli/superadmin.ts",
+    "billing:plans": "tsx src/cli/billingPlans.ts",
     "test:db": "vitest run -c vitest.db.config.ts",
     "test:db:emulated": "firebase emulators:exec --only auth --project demo-tokenguard \"vitest run -c vitest.db.config.ts\"",
     "emulators": "firebase emulators:start --only auth --project demo-tokenguard",
@@ -47,6 +48,7 @@
     "pino": "^10.4.0",
     "pino-http": "^11.0.0",
     "prisma": "^7.10.1",
+    "re2": "^1.27.2",
     "undici": "^8.14.1",
     "zod": "^4.6.7"
   },

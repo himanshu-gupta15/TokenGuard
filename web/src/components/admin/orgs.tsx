@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { api, isApiError } from "@/lib/api";
 import { dateTime, usd } from "@/lib/format";
+import { PLAN_NAMES, type PlanId } from "@/lib/billing";
 import type { AdminOrg, List } from "@/lib/types";
 
 export function AdminOrgs() {
@@ -23,6 +24,15 @@ export function AdminOrgs() {
       await qc.invalidateQueries({ queryKey: ["super", "orgs"] });
     } catch (err) {
       toast.error(isApiError(err) ? err.message : "Could not change the status.");
+    }
+  };
+  const setPlan = async (o: AdminOrg, plan: PlanId | null) => {
+    try {
+      await api(`/api/super/orgs/${o.id}/plan`, { method: "PATCH", body: { plan } });
+      toast.success(`${o.name}: ${plan ? PLAN_NAMES[plan] : "plan from billing"}.`);
+      await qc.invalidateQueries({ queryKey: ["super", "orgs"] });
+    } catch (err) {
+      toast.error(isApiError(err) ? err.message : "Could not change the plan.");
     }
   };
   const needle = q.trim().toLowerCase();
@@ -47,6 +57,7 @@ export function AdminOrgs() {
               <TableRow>
                 <TableHead>Organization</TableHead>
                 <TableHead>Status</TableHead>
+                <TableHead>Plan</TableHead>
                 <TableHead className="hidden md:table-cell">Budget</TableHead>
                 <TableHead className="hidden md:table-cell">Created</TableHead>
                 <TableHead>
@@ -63,6 +74,23 @@ export function AdminOrgs() {
                   </TableCell>
                   <TableCell>
                     {o.deleted_at ? <Badge variant="outline">Deleted</Badge> : o.status === "active" ? <Badge variant="secondary">Active</Badge> : <Badge variant="destructive">Disabled</Badge>}
+                  </TableCell>
+                  <TableCell>
+                    {o.deleted_at ? (
+                      PLAN_NAMES[o.plan]
+                    ) : (
+                      <select
+                        aria-label={`Plan for ${o.name}`}
+                        className="h-8 rounded-md border bg-transparent px-2 text-sm"
+                        value={o.plan_override ?? ""}
+                        onChange={(e) => void setPlan(o, e.target.value === "" ? null : (e.target.value as PlanId))}
+                      >
+                        <option value="">Billing ({PLAN_NAMES[o.billing_plan]})</option>
+                        <option value="free">Free (override)</option>
+                        <option value="team">Team (override)</option>
+                        <option value="enterprise">Enterprise</option>
+                      </select>
+                    )}
                   </TableCell>
                   <TableCell className="hidden md:table-cell">{o.monthly_budget_usd ? usd(o.monthly_budget_usd) : "—"}</TableCell>
                   <TableCell className="hidden text-xs text-muted-foreground md:table-cell">{dateTime(o.created_at)}</TableCell>

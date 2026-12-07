@@ -12,6 +12,8 @@ import {
   GithubAuthProvider,
   GoogleAuthProvider,
   inMemoryPersistence,
+  OAuthProvider,
+  SAMLAuthProvider,
   sendEmailVerification,
   sendPasswordResetEmail,
   setPersistence,
@@ -66,6 +68,25 @@ export async function signInWithProvider(provider: Provider): Promise<SessionRes
   const p = provider === "google" ? new GoogleAuthProvider() : new GithubAuthProvider();
   if (provider === "github") p.addScope("user:email");
   const cred = await signInWithPopup(auth, p);
+  try {
+    return await startSession(cred.user);
+  } finally {
+    await signOut(auth);
+  }
+}
+
+/**
+ * SSO (Identity Platform OIDC/SAML): the gateway names the org's provider for the email's domain,
+ * Firebase runs the redirect dance in a popup, and the gateway checks again that this provider
+ * may sign in this email before it creates the session.
+ */
+export async function signInWithSso(email: string): Promise<SessionResult> {
+  const sso = await api<{ provider_id: string; type: "oidc" | "saml"; display_name: string }>(`/api/auth/sso?email=${encodeURIComponent(email)}`);
+  const { auth, ready } = firebaseAuth();
+  await ready;
+  const provider = sso.type === "saml" ? new SAMLAuthProvider(sso.provider_id) : new OAuthProvider(sso.provider_id);
+  if (provider instanceof OAuthProvider) provider.setCustomParameters({ login_hint: email });
+  const cred = await signInWithPopup(auth, provider);
   try {
     return await startSession(cred.user);
   } finally {

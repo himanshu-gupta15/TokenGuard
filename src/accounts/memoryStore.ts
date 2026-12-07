@@ -4,7 +4,9 @@
  * method to completion between awaits, which gives the same atomicity a transaction gives.
  */
 import { randomUUID } from 'node:crypto';
+import { limitsOf } from '../billing/plans.js';
 import type { MemoryStore } from '../db/memoryStore.js';
+import { nameKey, type CustomPiiDetector, type NewCustomPiiDetector } from '../pii/custom.js';
 import {
   AccountsError,
   deletedEmail,
@@ -12,6 +14,10 @@ import {
   type AccountsStore,
   type AuditEntry,
   type AuditRecord,
+  type ContactRequest,
+  type NewContactRequest,
+  type SsoConnection,
+  type SsoDomain,
   type DeleteAccountPlan,
   type IdentityProfile,
   type Invite,
@@ -22,6 +28,8 @@ import {
   type User,
 } from './store.js';
 
+const memberLimit = (cap: number) => new AccountsError('member_limit', `This organization's plan allows ${cap} members. Upgrade to add more.`);
+
 interface InviteRow extends Invite {
   tokenHash: string;
 }
@@ -31,6 +39,10 @@ export class MemoryAccountsStore implements AccountsStore {
   readonly memberships: Membership[] = [];
   readonly invites: InviteRow[] = [];
   readonly auditLog: AuditRecord[] = [];
+  readonly piiDetectors: CustomPiiDetector[] = [];
+  readonly ssoDomains: SsoDomain[] = [];
+  readonly ssoConnections = new Map<string, SsoConnection>();
+  readonly contactRequests: ContactRequest[] = [];
 
   constructor(private readonly store: MemoryStore) {}
 
@@ -163,6 +175,13 @@ export class MemoryAccountsStore implements AccountsStore {
     this.check();
     const email = input.email.toLowerCase();
     const now = new Date();
+    const org = this.liveOrg(input.tenantId);
+    const cap = org ? limitsOf(org).maxMembers : null;
+    if (cap !== null) {
+      const members = this.memberships.filter((m) => m.tenantId === input.tenantId).length;
+      const pending = this.invites.filter((i) => i.tenantId === input.tenantId && i.email !== email && !i.acceptedAt && !i.revokedAt && i.expiresAt > now).length;
+      if (members + pending >= cap) throw memberLimit(cap);
+    }
     for (const old of this.invites) if (old.tenantId === input.tenantId && old.email === email && !old.acceptedAt && !old.revokedAt) old.revokedAt = now;
     const row: InviteRow = { id: randomUUID(), ...input, email, acceptedAt: null, revokedAt: null, createdAt: now };
     this.invites.push(row);
@@ -193,6 +212,9 @@ export class MemoryAccountsStore implements AccountsStore {
     }
     if (row.email !== user.email.toLowerCase()) throw new AccountsError('invite_email_mismatch', 'This invitation was sent to a different email address.');
     if (this.memberships.some((m) => m.userId === user.id && m.tenantId === row.tenantId)) throw new AccountsError('already_member', 'You are already a member of this organization.');
+    const org = this.liveOrg(row.tenantId);
+    const cap = org ? limitsOf(org).maxMembers : null;
+    if (cap !== null && this.memberships.filter((m) => m.tenantId === row.tenantId).length >= cap) throw memberLimit(cap);
     row.acceptedAt = now;
     const membership: Membership = { userId: user.id, tenantId: row.tenantId, role: row.role, createdAt: now };
     this.memberships.push(membership);
@@ -256,5 +278,142 @@ export class MemoryAccountsStore implements AccountsStore {
       .filter((a) => a.tenantId === tenantId)
       .reverse()
       .slice(0, limit);
+  }
+
+  // ---------------------------------------------------------------- custom PII detectors
+
+  async listPiiDetectors(tenantId: string): Promise<CustomPiiDetector[]> {
+    this.check();
+    return this.piiDetectors.filter((d) => d.tenantId === tenantId).sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime()).map((d) => ({ ...d }));
+  }
+
+  private nameTaken(tenantId: string, name: string, exceptId: string | null): boolean {
+    return this.piiDetectors.some((d) => d.tenantId === tenantId && d.id !== exceptId && nameKey(d.name) === nameKey(name));
+  }
+
+  async createPiiDetector(tenantId: string, detector: NewCustomPiiDetector, max: number): Promise<CustomPiiDetector> {
+    this.check();
+    if (!this.liveOrg(tenantId)) throw new AccountsError('org_deleted', 'Organization not found.');
+    if (this.piiDetectors.filter((d) => d.tenantId === tenantId).length >= max) throw new AccountsError('detector_limit', `An organization can have at most ${max} custom detectors.`);
+    if (this.nameTaken(tenantId, detector.name, null)) throw new AccountsError('detector_name_taken', 'A detector with this name already exists.');
+    const now = new Date();
+    const row: CustomPiiDetector = { id: randomUUID(), tenantId, ...detector, shouldMatch: [...detector.shouldMatch], shouldNotMatch: [...detector.shouldNotMatch], createdAt: now, updatedAt: now };
+    this.piiDetectors.push(row);
+    return { ...row };
+  }
+
+  async updatePiiDetector(tenantId: string, id: string, patch: Partial<NewCustomPiiDetector>): Promise<CustomPiiDetector | null> {
+    this.check();
+    const d = this.piiDetectors.find((x) => x.id === id && x.tenantId === tenantId);
+    if (!d) return null;
+    if (patch.name !== undefined && this.nameTaken(tenantId, patch.name, id)) throw new AccountsError('detector_name_taken', 'A detector with this name already exists.');
+    Object.assign(d, Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)), { updatedAt: new Date() });
+    return { ...d };
+  }
+
+  async deletePiiDetector(tenantId: string, id: string): Promise<boolean> {
+    this.check();
+    const i = this.piiDetectors.findIndex((x) => x.id === id && x.tenantId === tenantId);
+    if (i < 0) return false;
+    this.piiDetectors.splice(i, 1);
+    return true;
+  }
+
+  // ---------------------------------------------------------------- SSO
+
+  async joinViaSso(tenantId: string, userId: string): Promise<boolean> {
+    this.check();
+    const org = this.liveOrg(tenantId);
+    if (!org) throw new AccountsError('org_deleted', 'Organization not found.');
+    if (this.memberships.some((m) => m.userId === userId && m.tenantId === tenantId)) return false;
+    const cap = limitsOf(org).maxMembers;
+    if (cap !== null && this.memberships.filter((m) => m.tenantId === tenantId).length >= cap) throw memberLimit(cap);
+    this.memberships.push({ userId, tenantId, role: 'MEMBER', createdAt: new Date() });
+    return true;
+  }
+
+  async listSsoDomains(tenantId: string): Promise<SsoDomain[]> {
+    this.check();
+    return this.ssoDomains.filter((d) => d.tenantId === tenantId).map((d) => ({ ...d }));
+  }
+
+  async addSsoDomain(tenantId: string, domain: string, verificationToken: string): Promise<SsoDomain> {
+    this.check();
+    const existing = this.ssoDomains.find((d) => d.tenantId === tenantId && d.domain === domain);
+    if (existing) return { ...existing };
+    const row: SsoDomain = { id: randomUUID(), tenantId, domain, verificationToken, verifiedAt: null, createdAt: new Date() };
+    this.ssoDomains.push(row);
+    return { ...row };
+  }
+
+  async deleteSsoDomain(tenantId: string, id: string): Promise<boolean> {
+    this.check();
+    const i = this.ssoDomains.findIndex((d) => d.id === id && d.tenantId === tenantId);
+    if (i < 0) return false;
+    this.ssoDomains.splice(i, 1);
+    return true;
+  }
+
+  async markSsoDomainVerified(tenantId: string, id: string, now: Date): Promise<SsoDomain | null> {
+    this.check();
+    const d = this.ssoDomains.find((x) => x.id === id && x.tenantId === tenantId);
+    if (!d) return null;
+    if (this.ssoDomains.some((x) => x.domain === d.domain && x.id !== d.id && x.verifiedAt !== null)) throw new AccountsError('domain_taken', 'Another organization already verified this domain.');
+    d.verifiedAt = d.verifiedAt ?? now;
+    return { ...d };
+  }
+
+  async findVerifiedSsoDomain(domain: string): Promise<SsoDomain | null> {
+    this.check();
+    const d = this.ssoDomains.find((x) => x.domain === domain && x.verifiedAt !== null && this.liveOrg(x.tenantId));
+    return d ? { ...d } : null;
+  }
+
+  async getSsoConnection(tenantId: string): Promise<SsoConnection | null> {
+    this.check();
+    const c = this.ssoConnections.get(tenantId);
+    return c ? { ...c } : null;
+  }
+
+  async getSsoConnectionByProvider(providerId: string): Promise<SsoConnection | null> {
+    this.check();
+    const c = [...this.ssoConnections.values()].find((x) => x.providerId === providerId);
+    return c ? { ...c } : null;
+  }
+
+  async setSsoConnection(connection: Omit<SsoConnection, 'createdAt'>): Promise<SsoConnection> {
+    this.check();
+    const other = [...this.ssoConnections.values()].find((x) => x.providerId === connection.providerId && x.tenantId !== connection.tenantId);
+    if (other) throw new Error('provider id already used by another organization');
+    const row: SsoConnection = { ...connection, createdAt: this.ssoConnections.get(connection.tenantId)?.createdAt ?? new Date() };
+    this.ssoConnections.set(connection.tenantId, row);
+    return { ...row };
+  }
+
+  async deleteSsoConnection(tenantId: string): Promise<boolean> {
+    this.check();
+    return this.ssoConnections.delete(tenantId);
+  }
+
+  // ---------------------------------------------------------------- contact requests
+
+  async createContactRequest(input: NewContactRequest): Promise<ContactRequest> {
+    this.check();
+    const row: ContactRequest = { ...input, id: randomUUID(), status: 'new', createdAt: new Date() };
+    this.contactRequests.push(row);
+    return { ...row };
+  }
+
+  async listContactRequests(limit: number): Promise<ContactRequest[]> {
+    this.check();
+    return [...this.contactRequests].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()).slice(0, limit).map((r) => ({ ...r }));
+  }
+
+  async setContactRequestStatus(id: string, status: ContactRequest['status']): Promise<ContactRequest | null> {
+    this.check();
+    const r = this.contactRequests.find((x) => x.id === id);
+    if (!r) return null;
+    r.status = status;
+    return { ...r };
   }
 }

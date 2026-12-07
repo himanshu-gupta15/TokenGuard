@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { effectivePlan, retentionAfterChange, type PlanId } from '../billing/plans.js';
 import {
   ConflictError,
   NotFoundError,
@@ -38,7 +39,8 @@ export class MemoryStore implements Store {
 
   async createTenant(name: string): Promise<Tenant> {
     this.check();
-    const tenant: Tenant = { id: randomUUID(), name, status: 'active', monthlyBudgetUsd: null, cacheSimilarityThreshold: null, piiEnabled: null, piiDetectors: [], createdAt: new Date(), deletedAt: null };
+    const tenant: Tenant = { id: randomUUID(), name, status: 'active', monthlyBudgetUsd: null, cacheSimilarityThreshold: null, piiEnabled: null, piiDetectors: [], createdAt: new Date(), deletedAt: null,
+      billingPlan: 'free', planOverride: null, retentionKeepDays: null, retentionKeepUntil: null };
     this.tenants.set(tenant.id, tenant);
     return { ...tenant };
   }
@@ -87,6 +89,14 @@ export class MemoryStore implements Store {
     return { ...t };
   }
 
+  async setPlanOverride(id: string, plan: PlanId | null, now: number): Promise<Tenant | null> {
+    this.check();
+    const t = this.tenants.get(id);
+    if (!t) return null;
+    Object.assign(t, retentionAfterChange(t, { billingPlan: t.billingPlan, planOverride: plan }, now), { planOverride: plan });
+    return { ...t };
+  }
+
   async createApiKey(key: NewApiKey): Promise<ApiKeyRecord> {
     this.check();
     if (!this.tenants.has(key.tenantId)) throw new NotFoundError('tenant');
@@ -128,6 +138,7 @@ export class MemoryStore implements Store {
       tenantCacheThreshold: tenant?.cacheSimilarityThreshold ?? null,
       tenantPiiEnabled: tenant?.piiEnabled ?? null,
       tenantPiiDetectors: [...(tenant?.piiDetectors ?? [])],
+      tenantPlan: tenant ? effectivePlan(tenant) : 'free',
     };
   }
 

@@ -7,7 +7,7 @@
  *   (which verifies the cookie with Firebase), and every API call is checked again.
  */
 import { NextResponse, type NextRequest } from "next/server";
-import { buildCsp, newNonce } from "@/lib/csp";
+import { buildCsp, newNonce, RAZORPAY_PAGE } from "@/lib/csp";
 
 const SESSION_COOKIE = "__Host-tg_session";
 const PROTECTED = /^\/(app|admin)(\/|$)/;
@@ -20,6 +20,7 @@ export function proxy(request: NextRequest) {
     firebaseAuthDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN ?? null,
     emulatorHost: process.env.NEXT_PUBLIC_FIREBASE_AUTH_EMULATOR_HOST ?? null,
     sentryDsn: process.env.NEXT_PUBLIC_SENTRY_DSN ?? null,
+    razorpay: RAZORPAY_PAGE.test(request.nextUrl.pathname),
   });
 
   let response: NextResponse;

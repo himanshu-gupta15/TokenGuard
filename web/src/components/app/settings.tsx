@@ -5,6 +5,8 @@ import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { useMe } from "@/components/app/me-context";
 import { useOrg } from "@/components/app/org-context";
+import { PiiDetectors } from "@/components/billing/pii-detectors";
+import { SsoSettings } from "@/components/billing/sso-settings";
 import { ErrorState, LoadingRows, PageHeader } from "@/components/app/states";
 import { FormError } from "@/components/auth/auth-card";
 import { Button } from "@/components/ui/button";
@@ -223,6 +225,8 @@ export function Settings() {
       <PageHeader title="Settings" />
       <div className="space-y-6">
         <OrgSettings />
+        <PiiDetectors />
+        <SsoSettings />
         <Profile />
         {org.can("ADMIN") ? <AuditLog /> : null}
         <Card className="border-destructive/40">

@@ -28,6 +28,9 @@ const GATEWAY: Record<string, string> = {
   rate_limited: "Too many attempts. Wait a minute and try again.",
   account_disabled: "This account has been disabled.",
   identity_unavailable: "Sign-in is temporarily unavailable. Please retry.",
+  sso_not_configured: "Single sign-on is not set up for this email domain. Sign in another way, or ask your administrator.",
+  sso_not_allowed: "This sign-in method is not allowed for your email address.",
+  sso_not_enabled: "Single sign-on is not enabled.",
   gateway_unreachable: "The service is unavailable. Please retry.",
 };
 

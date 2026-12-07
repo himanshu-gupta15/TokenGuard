@@ -67,3 +67,30 @@ services:
         value: none
       - key: DEMO_MODE
         value: "false"
+      # Phase 11: billing (Razorpay test mode until you switch), email, SSO.
+      - key: RAZORPAY_KEY_ID
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false
+      - key: RAZORPAY_WEBHOOK_SECRET
+        sync: false
+      - key: RAZORPAY_PLAN_TEAM_MONTHLY
+        sync: false
+      - key: RAZORPAY_PLAN_TEAM_YEARLY
+        sync: false
+      - key: RAZORPAY_LIVE_MODE
+        value: "false"
+      - key: BILLING_LEGAL_NAME
+        sync: false
+      - key: BILLING_ADDRESS
+        sync: false
+      - key: BILLING_GSTIN
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+      - key: SALES_NOTIFY_EMAIL
+        sync: false
+      - key: SSO_ENABLED
+        value: "false"

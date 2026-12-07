@@ -1,3 +1,4 @@
+import type { PlanId } from '../billing/plans.js';
 import { hashApiKey, hashesEqual, isWellFormedApiKey } from '../crypto/apiKeys.js';
 import type { KeyWithTenant } from '../db/store.js';
 import { ApiError } from '../errors.js';
@@ -20,6 +21,8 @@ export interface AuthContext {
   tenantCacheThreshold: number | null;
   tenantPiiEnabled: boolean | null;
   tenantPiiDetectors: string[];
+  /** The org's plan in force (custom PII detectors and other plan features follow it). */
+  tenantPlan: PlanId;
 }
 
 export interface KeyLookup {
@@ -68,6 +71,7 @@ export function toCachedKey(record: KeyWithTenant): CachedKey {
     tenantCacheThreshold: record.tenantCacheThreshold,
     tenantPiiEnabled: record.tenantPiiEnabled,
     tenantPiiDetectors: record.tenantPiiDetectors,
+    tenantPlan: record.tenantPlan,
   };
 }
 
@@ -136,6 +140,7 @@ export class Authenticator {
       tenantCacheThreshold: entry.tenantCacheThreshold,
       tenantPiiEnabled: entry.tenantPiiEnabled,
       tenantPiiDetectors: entry.tenantPiiDetectors,
+      tenantPlan: entry.tenantPlan,
     };
   }
 

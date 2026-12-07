@@ -73,6 +73,7 @@ export function defineAuthContract(name: string, setup: () => Promise<AuthHarnes
         tenantCacheThreshold: null,
         tenantPiiEnabled: null,
         tenantPiiDetectors: [],
+        tenantPlan: 'free',
       });
     });
 

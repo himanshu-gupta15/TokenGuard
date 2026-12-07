@@ -45,6 +45,14 @@ Open-source, OpenAI-compatible LLM gateway: point the official OpenAI SDK at Tok
   - a nonce-based Content-Security-Policy, HSTS and other security headers on the web app;
   - Sentry error reporting (optional) for both, scrubbed of keys, tokens and personal data;
   - an optional public **demo** playground (`DEMO_MODE`) with strict per-IP limits.
+- **Plans and billing**:
+  - Free, Team (₹1,499/month or ₹14,990/year) and Enterprise (custom) plans, defined in one file and enforced by the gateway;
+  - Razorpay Subscriptions: a plan becomes active only from a signed webhook (HMAC-SHA256, idempotent, safe with events out of order);
+  - billing page with payment history, PDF invoices, monthly↔yearly switch at the next cycle, and cancel at period end;
+  - a 7-day grace period after a failed payment; a downgrade never deletes anything;
+  - custom PII detectors (RE2, tested live while typing) and plan-based usage retention;
+  - SSO (OIDC/SAML through Identity Platform, behind `SSO_ENABLED`) with DNS TXT domain verification;
+  - an Enterprise contact form, and email through Resend.
 - **Operations**:
   - an admin API for tenants, keys, limits, prices, models, provider keys and cache purges;
   - `GET /admin/stats` for platform numbers;
@@ -501,6 +509,7 @@ In production set `FIREBASE_PROJECT_ID`, `FIREBASE_SERVICE_ACCOUNT_JSON` and `WE
 | `npm run bench:routing` | Routing accuracy and estimated cost saved vs. always-strong on `bench/routing-eval.json` + `bench/routing-heldout.json`; writes `bench/results/routing-eval.json` |
 | `npm run bench:pii` | PII detection precision/recall on `bench/pii-eval.json`; writes `bench/results/pii-eval.json` |
 | `npm run db:migrate` / `npm run db:seed` | Apply migrations / create or update the dev tenant, key, models and reference prices (idempotent: re-running creates nothing twice, keeps the existing key and never overrides a price) |
+| `npm run billing:plans` | Create the Team monthly and yearly plans in Razorpay at the configured prices and print the `RAZORPAY_PLAN_TEAM_*` lines (needs `RAZORPAY_KEY_ID`/`RAZORPAY_KEY_SECRET`; refuses live keys without `--live`). In the container: `node dist/cli/billingPlans.js` |
 | `npm run lint` / `npm run typecheck` | ESLint / `tsc --noEmit` |
 | `npm run mock` | Start the mock provider (`MOCK_PORT`, default 9090) |
 
@@ -610,6 +619,38 @@ There are 184 labelled cases, including 59 tricky non-PII numbers (order ids, ti
 
 Prices: Llama 3.1 8B (cheap), GPT-4o mini (standard) and GPT-4o (strong). Perfect routing would save 31.9%. Both sets were written by the classifier's author, so treat these as upper bounds.
 
+## Plans and billing
+
+| | Free | Team | Enterprise |
+| --- | --- | --- | --- |
+| Price | ₹0 | ₹1,499/month or ₹14,990/year | Custom ("Contact sales") |
+| Members | 5 | Unlimited | Unlimited |
+| Usage log retention | 7 days | 90 days | 365 days |
+| PII detectors | Built-in | Built-in + up to 20 custom | Built-in + up to 20 custom |
+| Email support | – | Yes | Yes |
+| SSO | – | Yes (with `SSO_ENABLED`) | Yes (with `SSO_ENABLED`) |
+
+- **One config file.** Limits and prices are in `src/billing/plans.ts`. `PLAN_TEAM_MONTHLY_PAISE` and `PLAN_TEAM_YEARLY_PAISE` override the prices; amounts are integers in paise. `GET /api/plans` serves them to the pricing page.
+- **Enforced on the gateway.** The plan in force is the super admin's override (Enterprise) or else what billing grants. Invites, custom detectors, SSO, and the range of usage logs and stats all check it on the server.
+- **Razorpay Subscriptions.**
+  - Only the org's owner can subscribe, switch interval or cancel. A second subscribe (a double click, two tabs) returns the same subscription; there is never more than one live subscription per org.
+  - Checkout's success callback only starts polling. The plan changes when Razorpay's webhook (`POST /api/billing/razorpay/webhook`, events `subscription.*`) arrives with a valid `X-Razorpay-Signature`.
+  - Webhooks are deduplicated by event id, older events never override newer ones, and cancelled/completed/expired are final.
+  - Every billing change is in the audit log (`billing.*`).
+- **Payment failure:** Team stays for 7 days with a banner and an email to the owners, then the org moves to Free.
+- **Cancel** takes effect at the end of the paid period. **Monthly↔yearly** changes take effect at the next cycle and can be undone until then.
+- **Downgrades delete nothing.** Over 5 members, new invites are refused; custom detectors are kept but not applied; the shorter retention starts only after a 7-day warning (banner and email).
+- **Invoices:** one per captured payment, numbered `TG-<year>-<seq>`, as a PDF. With `BILLING_GSTIN` they show the 18% GST breakup, otherwise a "not registered under GST" note.
+- **Test mode first.** The billing page shows a "Razorpay test mode" badge with `rzp_test_` keys. Live keys are refused unless `RAZORPAY_LIVE_MODE=true`.
+
+**Custom PII detectors** (Team): an RE2 pattern (at most 500 characters; linear-time, so no pattern can stall a request), with examples that should and should not match. They are tested live while typing, through the same engine that redacts requests. Matches become `[[PII_CUSTOM_<NAME>_1]]` and are restored in answers like the built-in types. At most 20 per org.
+
+**Usage retention:** a daily job deletes usage events older than the plan allows, after rolling their spend up per day so monthly budgets still count it.
+
+**SSO** (`SSO_ENABLED=true`, Team): the owner verifies an email domain with a DNS TXT record and connects an OIDC or SAML provider. People with that domain then sign in with "Sign in with SSO" and join as members. It needs Firebase's Identity Platform upgrade.
+
+**Contact sales** (`/contact`): validated, rate-limited per IP, with a honeypot. Requests are stored, emailed to `SALES_NOTIFY_EMAIL` and listed in `/admin/contact`.
+
 ## Deployment
 
 [docs/deploy.md](docs/deploy.md) walks through a production setup step by step. It covers every account and variable, and which services need a paid plan:
@@ -688,6 +729,11 @@ Before going live (details in [docs/deploy.md](docs/deploy.md)):
 - [ ] Uptime monitors are on the gateway's `/ready` and the web app's `/healthz`.
 - [ ] Redis has eviction off; Postgres and ClickHouse backups are on (check your plans).
 - [ ] If the demo is on: `DEMO_MODELS` lists cheap models only, and the demo budget is one you are happy to lose.
+- [ ] Billing (if on): the Razorpay webhook points at `https://<gateway>/api/billing/razorpay/webhook` with the `subscription.*` events, and its secret is `RAZORPAY_WEBHOOK_SECRET`. `npm run billing:plans` created the plans and their ids are set. A test-mode upgrade, failed payment and cancel were tried end to end. `BILLING_LEGAL_NAME`, `BILLING_ADDRESS` and (if registered) `BILLING_GSTIN` are right.
+- [ ] Live payments: `RAZORPAY_LIVE_MODE=true` with `rzp_live_` keys, live plans and a live webhook, set only once you mean to charge (Razorpay account activated, KYC done).
+- [ ] Email: `RESEND_API_KEY` is set, the `EMAIL_FROM` domain is verified in Resend, and `SALES_NOTIFY_EMAIL` reaches you.
+- [ ] SSO (if on): Identity Platform is enabled on the Firebase project, `SSO_ENABLED=true` on the gateway and `NEXT_PUBLIC_SSO_ENABLED=true` on the web app.
+- [ ] Exactly the instances you want run the jobs (`JOBS_ENABLED`; a Redis lock keeps two from running the same job at once anyway).
 - [ ] `securityheaders.com` on the web domain shows the CSP and HSTS. Submit the domain to the HSTS preload list only once every subdomain serves https.
 - [ ] Vercel Hobby is non-commercial only: a paid product needs Vercel Pro (or another host for `web/Dockerfile`).
 
@@ -710,7 +756,16 @@ Before going live (details in [docs/deploy.md](docs/deploy.md)):
 - **Logout signs out every device.** Firebase can only revoke all of a user's refresh tokens, not one session.
 - **Firebase revokes by whole seconds.** A session created in the same second as a revocation is not revoked; in practice that is a sign-in at the same moment as a logout.
 - **An unverified account can be claimed by the email's owner.** If someone signs up with your email and a password without verifying it, and you later sign in with Google, Firebase gives you that account: the password is removed and the squatter's sessions are revoked (tested against the emulator). Any org the squatter created comes with it. Unverified users cannot create keys, provider keys or invites, so such an org holds no secrets.
-- **Invites are not emailed yet.** No mail provider is wired in; the API returns the invite link to the inviter, who shares it.
+- **Invites are emailed only with Resend configured.** Without `RESEND_API_KEY`, the API returns the invite link to the inviter, who shares it.
+- **Billing has been tested against a mock of Razorpay, not Razorpay itself.** The mock follows Razorpay's documented API and webhook format, and the webhook checks are strict; a run in Razorpay test mode is still needed before taking money (see docs/deploy.md).
+- **Refunds are not tracked automatically.** Only `subscription.*` webhooks are handled; a refund made in the Razorpay dashboard does not change the payment's status or the invoice here.
+- **Plan time limits are checked hourly.** The end of a grace period or of a cancelled subscription's paid period is applied by the hourly job, so a downgrade can come up to an hour late. Webhook-driven changes are immediate.
+- **Retention deletes once a day.** Usage events can stay up to a day past the plan's retention. ClickHouse deletes are lightweight (rows are hidden at once, and the disk space is freed by later merges).
+- **New prices need new Razorpay plans.** Razorpay plans cannot change amount: after changing `PLAN_TEAM_*_PAISE`, run `npm run billing:plans` and set the new ids. Existing subscribers stay on the old plan and price; checkout refuses to start while a configured plan's amount differs from the config.
+- **Monthly↔yearly switches are refused for UPI subscriptions** (Razorpay does not allow plan changes on UPI mandates). The owner can cancel and subscribe again.
+- **Email is best effort.** A failed send is logged and not retried; the change it describes still happens and the in-app banners still show.
+- **SSO is untested against real identity providers.** The Auth Emulator cannot run OIDC or SAML, so tests use a fake identity service. It needs the Identity Platform upgrade (a billing account on the Firebase project).
+- **Custom detector changes take up to 30 seconds to reach other instances** (the compiled patterns are cached per instance). The instance that saved the change applies it at once.
 - **A failed audit write does not undo the change.** Audit entries are written after the change is saved. If that write fails, the change stands and an error is logged with the action and ids, so the entry can be reconstructed; it is not lost silently.
 - **The semantic cache benchmarks have only been run with the mock embedder.** The guard and exact-cache numbers are real; semantic hit and false-positive rates need a real embedding key (see Benchmarks).
 

@@ -7,9 +7,16 @@
  *   npm run emulators            # terminal 1 (Firebase Auth Emulator on 127.0.0.1:9099)
  *   npm run dev:memory           # terminal 2 (gateway on :8787, mock provider on :9091)
  *
+ * Billing uses an in-process mock of Razorpay (test keys that exist nowhere else). To pay for a
+ * checkout, POST http://127.0.0.1:<MOCK_RAZORPAY_PORT>/__mock/subscriptions/<sub_id>/pay: the
+ * mock sends the signed webhooks Razorpay would. Also /fail (renewal fails) and /renew.
+ *
  * It refuses to run with NODE_ENV=production or without the emulator.
  */
 import { MemoryAccountsStore } from '../accounts/memoryStore.js';
+import { MemoryBillingStore } from '../billing/memoryStore.js';
+import { MockRazorpay } from '../billing/mockRazorpay.js';
+import { DEFAULT_TEAM_PRICES } from '../billing/plans.js';
 import { FirebaseIdentity } from '../accounts/identity.js';
 import { createApp } from '../app.js';
 import { MemoryKeyCache } from '../auth/keyCache.js';
@@ -31,6 +38,19 @@ process.env.FIREBASE_AUTH_EMULATOR_HOST = emulator;
 
 const port = Number(env.PORT ?? 8787);
 const mock = await startMockProvider(Number(env.MOCK_PORT ?? 9091), '127.0.0.1');
+// Dev-only Razorpay credentials: valid only against the mock below.
+const razorpayDev = { keyId: 'rzp_test_devmemory01', keySecret: 'dev-memory-razorpay-secret', webhookSecret: 'dev-memory-webhook-secret', monthly: 'plan_devmonthly01', yearly: 'plan_devyearly001' };
+const razorpay = new MockRazorpay({
+  keyId: razorpayDev.keyId,
+  keySecret: razorpayDev.keySecret,
+  webhookSecret: razorpayDev.webhookSecret,
+  plans: [
+    { id: razorpayDev.monthly, period: 'monthly', amount: DEFAULT_TEAM_PRICES.monthly },
+    { id: razorpayDev.yearly, period: 'yearly', amount: DEFAULT_TEAM_PRICES.yearly },
+  ],
+  webhookUrl: `http://127.0.0.1:${port}/api/billing/razorpay/webhook`,
+});
+const razorpayServer = await razorpay.listen(Number(env.MOCK_RAZORPAY_PORT ?? 9092));
 const config = loadConfig({
   NODE_ENV: 'development',
   LOG_LEVEL: env.LOG_LEVEL ?? 'warn',
@@ -60,24 +80,33 @@ const config = loadConfig({
   DEMO_MODELS: env.DEMO_MODELS ?? 'auto,mock-small',
   DEMO_RPM_PER_IP: env.DEMO_RPM_PER_IP ?? '300',
   DEMO_DAILY_PER_IP: env.DEMO_DAILY_PER_IP ?? '5000',
+  RAZORPAY_KEY_ID: razorpayDev.keyId,
+  RAZORPAY_KEY_SECRET: razorpayDev.keySecret,
+  RAZORPAY_WEBHOOK_SECRET: razorpayDev.webhookSecret,
+  RAZORPAY_PLAN_TEAM_MONTHLY: razorpayDev.monthly,
+  RAZORPAY_PLAN_TEAM_YEARLY: razorpayDev.yearly,
+  RAZORPAY_API_URL: razorpayServer.url,
+  SSO_ENABLED: env.SSO_ENABLED ?? 'false',
 });
 const logger = createLogger({ level: config.LOG_LEVEL, pretty: false });
 const store = new MemoryStore();
 await seed(store, { secretBox: new SecretBox({ 1: config.MASTER_KEY }, 1), mock: true });
 const lifecycle = createLifecycle();
+const accountsStore = new MemoryAccountsStore(store);
 const gateway = createGateway(config, store, new MemoryKeyCache({ positiveSeconds: 60, negativeSeconds: 10, blockSeconds: 30 }), logger, {
   streams: lifecycle,
-  accounts: { identity: new FirebaseIdentity({ projectId: config.FIREBASE_PROJECT_ID ?? 'demo-tokenguard' }), store: new MemoryAccountsStore(store) },
+  accounts: { identity: new FirebaseIdentity({ projectId: config.FIREBASE_PROJECT_ID ?? 'demo-tokenguard' }), store: accountsStore },
+  billing: { store: new MemoryBillingStore(store, accountsStore) },
 });
 const app = createApp({ config, logger, drain: lifecycle, routes: gateway.routes, checks: [] });
 const server = app.listen(port, '127.0.0.1', () => {
-  process.stdout.write(`dev:memory gateway on http://127.0.0.1:${port} (mock provider ${mock.url}, Auth Emulator ${emulator})\n`);
+  process.stdout.write(`dev:memory gateway on http://127.0.0.1:${port} (mock provider ${mock.url}, mock Razorpay ${razorpayServer.url}, Auth Emulator ${emulator})\n`);
 });
 server.requestTimeout = 0;
 
 const stop = () => {
   server.closeAllConnections();
-  server.close(() => void mock.close().then(() => process.exit(0)));
+  server.close(() => void Promise.all([mock.close(), razorpayServer.close()]).then(() => process.exit(0)));
 };
 process.on('SIGTERM', stop);
 process.on('SIGINT', stop);

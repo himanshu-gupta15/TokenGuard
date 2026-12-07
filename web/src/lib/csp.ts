@@ -14,6 +14,8 @@ export interface CspOptions {
   emulatorHost: string | null;
   /** A Sentry DSN; only its host is used. */
   sentryDsn: string | null;
+  /** The billing page: Razorpay Checkout's script, iframe and telemetry (that page only). */
+  razorpay?: boolean;
 }
 
 const hostOf = (value: string | null): string | null => {
@@ -25,16 +27,23 @@ const hostOf = (value: string | null): string | null => {
   }
 };
 
+const RZP_CHECKOUT = "https://checkout.razorpay.com";
+const RZP_API = "https://api.razorpay.com";
+
+/** Pages that open Razorpay Checkout. */
+export const RAZORPAY_PAGE = /^\/app\/[^/]+\/billing\/?$/;
+
 export function buildCsp(o: CspOptions): string {
   const authDomain = o.firebaseAuthDomain && /^[a-z0-9.-]+$/i.test(o.firebaseAuthDomain) ? o.firebaseAuthDomain : null;
   const emulator = o.emulatorHost && /^[a-z0-9.:[\]-]+$/i.test(o.emulatorHost) ? `http://${o.emulatorHost}` : null;
   const sentry = hostOf(o.sentryDsn);
   const directives: [string, ...string[]][] = [
     ["default-src", "'self'"],
-    ["script-src", "'self'", `'nonce-${o.nonce}'`, "'strict-dynamic'", ...(o.dev ? ["'unsafe-eval'"] : [])],
+    // Host sources are ignored next to 'strict-dynamic' (Checkout is loaded by a nonced script); kept for older browsers.
+    ["script-src", "'self'", `'nonce-${o.nonce}'`, "'strict-dynamic'", ...(o.razorpay ? [RZP_CHECKOUT] : []), ...(o.dev ? ["'unsafe-eval'"] : [])],
     // Inline style attributes come from Radix positioning and the charts; style injection cannot run code.
     ["style-src", "'self'", "'unsafe-inline'"],
-    ["img-src", "'self'", "data:", "blob:"],
+    ["img-src", "'self'", "data:", "blob:", ...(o.razorpay ? ["https://cdn.razorpay.com"] : [])],
     ["font-src", "'self'"],
     [
       "connect-src",
@@ -43,8 +52,12 @@ export function buildCsp(o: CspOptions): string {
       "https://securetoken.googleapis.com",
       ...(emulator ? [emulator] : []),
       ...(sentry ? [`https://${sentry}`] : []),
+      ...(o.razorpay ? [RZP_API, "https://lumberjack.razorpay.com"] : []),
     ],
-    ["frame-src", ...(authDomain ? [`https://${authDomain}`] : []), ...(emulator ? [emulator] : []), ...(authDomain || emulator ? [] : ["'none'"])] as [string, ...string[]],
+    (() => {
+      const frames = [...(authDomain ? [`https://${authDomain}`] : []), ...(emulator ? [emulator] : []), ...(o.razorpay ? [RZP_API, RZP_CHECKOUT] : [])];
+      return ["frame-src", ...(frames.length > 0 ? frames : ["'none'"])] as [string, ...string[]];
+    })(),
     ["worker-src", "'self'", "blob:"],
     ["object-src", "'none'"],
     ["base-uri", "'self'"],

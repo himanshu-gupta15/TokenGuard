@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { effectivePlan, retentionAfterChange, type BillingPlan, type PlanId } from '../billing/plans.js';
 import { Prisma, type PrismaClient } from '../generated/prisma/client.js';
 import type { ApiKey, Model, ModelPrice as PriceRow, ModelRoute as RouteRow, Tenant as TenantRow } from '../generated/prisma/client.js';
 import {
@@ -34,7 +35,13 @@ export const toTenant = (row: TenantRow): Tenant => ({
   piiDetectors: row.piiDetectors,
   createdAt: row.createdAt,
   deletedAt: row.deletedAt,
+  billingPlan: row.billingPlan.toLowerCase() as BillingPlan,
+  planOverride: row.planOverride === null ? null : (row.planOverride.toLowerCase() as PlanId),
+  retentionKeepDays: row.retentionKeepDays,
+  retentionKeepUntil: row.retentionKeepUntil,
 });
+
+export const planToDb = (plan: PlanId) => plan.toUpperCase() as 'FREE' | 'TEAM' | 'ENTERPRISE';
 
 const toPrice = (row: PriceRow): ModelPrice => ({
   id: row.id,
@@ -143,6 +150,18 @@ export class PrismaStore implements Store {
     }
   }
 
+  async setPlanOverride(id: string, plan: PlanId | null, now: number): Promise<Tenant | null> {
+    if (!isUuid(id)) return null;
+    return this.prisma.$transaction(async (tx) => {
+      const rows = await tx.$queryRaw<TenantRow[]>`SELECT * FROM "Tenant" WHERE id = ${id} FOR UPDATE`;
+      const row = rows[0];
+      if (!row) return null;
+      const before = toTenant(row);
+      const retention = retentionAfterChange(before, { billingPlan: before.billingPlan, planOverride: plan }, now);
+      return toTenant(await tx.tenant.update({ where: { id }, data: { planOverride: plan === null ? null : planToDb(plan), ...retention } }));
+    });
+  }
+
   async createApiKey(key: NewApiKey): Promise<ApiKeyRecord> {
     if (!isUuid(key.tenantId)) throw new NotFoundError('tenant');
     try {
@@ -170,7 +189,7 @@ export class PrismaStore implements Store {
   async findKeyByHash(keyHash: string): Promise<KeyWithTenant | null> {
     const row = await this.prisma.apiKey.findUnique({
       where: { keyHash },
-      include: { tenant: { select: { status: true, monthlyBudgetUsd: true, cacheSimilarityThreshold: true, piiEnabled: true, piiDetectors: true } } },
+      include: { tenant: { select: { status: true, monthlyBudgetUsd: true, cacheSimilarityThreshold: true, piiEnabled: true, piiDetectors: true, billingPlan: true, planOverride: true } } },
     });
     if (!row) return null;
     return {
@@ -180,6 +199,10 @@ export class PrismaStore implements Store {
       tenantCacheThreshold: row.tenant.cacheSimilarityThreshold,
       tenantPiiEnabled: row.tenant.piiEnabled,
       tenantPiiDetectors: row.tenant.piiDetectors,
+      tenantPlan: effectivePlan({
+        billingPlan: row.tenant.billingPlan.toLowerCase() as BillingPlan,
+        planOverride: row.tenant.planOverride === null ? null : (row.tenant.planOverride.toLowerCase() as PlanId),
+      }),
     };
   }
 

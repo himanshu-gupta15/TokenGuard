@@ -9,8 +9,19 @@
  */
 import { randomUUID } from 'node:crypto';
 import { Prisma, type PrismaClient } from '../generated/prisma/client.js';
-import type { Invite as InviteRow, Membership as MembershipRow, User as UserRow } from '../generated/prisma/client.js';
+import type {
+  ContactRequest as ContactRow,
+  CustomPiiDetector as DetectorRow,
+  Invite as InviteRow,
+  Membership as MembershipRow,
+  SsoConnection as SsoConnectionRow,
+  SsoDomain as SsoDomainRow,
+  User as UserRow,
+} from '../generated/prisma/client.js';
+import { nameKey, type CustomPiiDetector, type NewCustomPiiDetector } from '../pii/custom.js';
+import { limitsOf } from '../billing/plans.js';
 import { isKnownError, isUuid, toTenant } from '../db/prismaStore.js';
+import type { Tenant as TenantRow } from '../generated/prisma/client.js';
 import {
   AccountsError,
   deletedEmail,
@@ -18,6 +29,10 @@ import {
   type AccountsStore,
   type AuditEntry,
   type AuditRecord,
+  type ContactRequest,
+  type NewContactRequest,
+  type SsoConnection,
+  type SsoDomain,
   type DeleteAccountPlan,
   type IdentityProfile,
   type Invite,
@@ -53,6 +68,41 @@ const toInvite = (r: InviteRow): Invite => ({
   createdAt: r.createdAt,
 });
 
+const toDetector = (r: DetectorRow): CustomPiiDetector => ({
+  id: r.id,
+  tenantId: r.tenantId,
+  name: r.name,
+  pattern: r.pattern,
+  caseInsensitive: r.caseInsensitive,
+  shouldMatch: r.shouldMatch,
+  shouldNotMatch: r.shouldNotMatch,
+  enabled: r.enabled,
+  createdAt: r.createdAt,
+  updatedAt: r.updatedAt,
+});
+const toSsoDomain = (r: SsoDomainRow): SsoDomain => ({ id: r.id, tenantId: r.tenantId, domain: r.domain, verificationToken: r.verificationToken, verifiedAt: r.verifiedAt, createdAt: r.createdAt });
+const toSsoConnection = (r: SsoConnectionRow): SsoConnection => ({
+  tenantId: r.tenantId,
+  providerId: r.providerId,
+  type: r.type === 'saml' ? 'saml' : 'oidc',
+  displayName: r.displayName,
+  enabled: r.enabled,
+  createdAt: r.createdAt,
+});
+const toContact = (r: ContactRow): ContactRequest => ({
+  id: r.id,
+  name: r.name,
+  email: r.email,
+  company: r.company,
+  teamSize: r.teamSize,
+  monthlyRequests: r.monthlyRequests,
+  message: r.message,
+  ipHash: r.ipHash,
+  status: r.status === 'handled' ? 'handled' : 'new',
+  createdAt: r.createdAt,
+});
+const nameTaken = () => new AccountsError('detector_name_taken', 'A detector with this name already exists.');
+
 const lastOwner = () => new AccountsError('last_owner', 'An organization needs at least one owner.');
 const notMember = () => new AccountsError('not_member', 'Not a member of this organization.');
 
@@ -60,6 +110,15 @@ const notMember = () => new AccountsError('not_member', 'Not a member of this or
 async function lockOrg(tx: Tx, tenantId: string): Promise<boolean> {
   const rows = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "Tenant" WHERE id = ${tenantId} AND "deletedAt" IS NULL FOR UPDATE`;
   return rows.length === 1;
+}
+
+const memberLimit = (cap: number) => new AccountsError('member_limit', `This organization's plan allows ${cap} members. Upgrade to add more.`);
+
+/** Locks the org and returns its plan's member cap (null = unlimited or no such org). */
+async function lockedMemberCap(tx: Tx, tenantId: string): Promise<number | null> {
+  const rows = await tx.$queryRaw<TenantRow[]>`SELECT * FROM "Tenant" WHERE id = ${tenantId} AND "deletedAt" IS NULL FOR UPDATE`;
+  const row = rows[0];
+  return row ? limitsOf(toTenant(row)).maxMembers : null;
 }
 
 const ownerCount = (tx: Tx, tenantId: string) => tx.membership.count({ where: { tenantId, role: 'OWNER' } });
@@ -179,7 +238,16 @@ export class PrismaAccountsStore implements AccountsStore {
   async createInvite(input: { tenantId: string; email: string; role: Role; tokenHash: string; expiresAt: Date; invitedById: string | null }): Promise<Invite> {
     const email = input.email.toLowerCase();
     return this.prisma.$transaction(async (tx) => {
-      await tx.invite.updateMany({ where: { tenantId: input.tenantId, email, acceptedAt: null, revokedAt: null }, data: { revokedAt: new Date() } });
+      const now = new Date();
+      const cap = await lockedMemberCap(tx, input.tenantId);
+      if (cap !== null) {
+        const [members, pending] = await Promise.all([
+          tx.membership.count({ where: { tenantId: input.tenantId } }),
+          tx.invite.count({ where: { tenantId: input.tenantId, email: { not: email }, acceptedAt: null, revokedAt: null, expiresAt: { gt: now } } }),
+        ]);
+        if (members + pending >= cap) throw memberLimit(cap);
+      }
+      await tx.invite.updateMany({ where: { tenantId: input.tenantId, email, acceptedAt: null, revokedAt: null }, data: { revokedAt: now } });
       return toInvite(await tx.invite.create({ data: { ...input, email } }));
     });
   }
@@ -205,6 +273,9 @@ export class PrismaAccountsStore implements AccountsStore {
       if (row.email !== user.email.toLowerCase()) throw new AccountsError('invite_email_mismatch', 'This invitation was sent to a different email address.');
       const existing = await tx.membership.findUnique({ where: { userId_tenantId: { userId: user.id, tenantId: row.tenantId } } });
       if (existing) throw new AccountsError('already_member', 'You are already a member of this organization.');
+      // Lock the org before counting, so concurrent accepts cannot pass the plan's cap.
+      const cap = await lockedMemberCap(tx, row.tenantId);
+      if (cap !== null && (await tx.membership.count({ where: { tenantId: row.tenantId } })) >= cap) throw memberLimit(cap);
       // Single use: only one concurrent accept can flip acceptedAt from NULL.
       const { count } = await tx.invite.updateMany({ where: { id: row.id, acceptedAt: null, revokedAt: null }, data: { acceptedAt: now } });
       if (count !== 1) throw new AccountsError('invite_invalid', 'This invitation is invalid, expired or already used.');
@@ -285,5 +356,138 @@ export class PrismaAccountsStore implements AccountsStore {
       metadata: (r.metadata ?? {}) as AuditRecord['metadata'],
       createdAt: r.createdAt,
     }));
+  }
+
+  // ---------------------------------------------------------------- custom PII detectors
+
+  async listPiiDetectors(tenantId: string): Promise<CustomPiiDetector[]> {
+    if (!isUuid(tenantId)) return [];
+    return (await this.prisma.customPiiDetector.findMany({ where: { tenantId }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] })).map(toDetector);
+  }
+
+  async createPiiDetector(tenantId: string, detector: NewCustomPiiDetector, max: number): Promise<CustomPiiDetector> {
+    if (!isUuid(tenantId)) throw new AccountsError('org_deleted', 'Organization not found.');
+    return this.prisma.$transaction(async (tx) => {
+      // Count and name check with the org locked: concurrent creates cannot pass the limit.
+      if (!(await lockOrg(tx, tenantId))) throw new AccountsError('org_deleted', 'Organization not found.');
+      const existing = await tx.customPiiDetector.findMany({ where: { tenantId }, select: { name: true } });
+      if (existing.length >= max) throw new AccountsError('detector_limit', `An organization can have at most ${max} custom detectors.`);
+      if (existing.some((d) => nameKey(d.name) === nameKey(detector.name))) throw nameTaken();
+      return toDetector(await tx.customPiiDetector.create({ data: { tenantId, ...detector } }));
+    });
+  }
+
+  async updatePiiDetector(tenantId: string, id: string, patch: Partial<NewCustomPiiDetector>): Promise<CustomPiiDetector | null> {
+    if (!isUuid(tenantId) || !isUuid(id)) return null;
+    return this.prisma.$transaction(async (tx) => {
+      if (!(await lockOrg(tx, tenantId))) return null;
+      const row = await tx.customPiiDetector.findFirst({ where: { id, tenantId } });
+      if (!row) return null;
+      if (patch.name !== undefined) {
+        const others = await tx.customPiiDetector.findMany({ where: { tenantId, NOT: { id } }, select: { name: true } });
+        if (others.some((d) => nameKey(d.name) === nameKey(patch.name ?? ''))) throw nameTaken();
+      }
+      const data = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
+      return toDetector(await tx.customPiiDetector.update({ where: { id }, data }));
+    });
+  }
+
+  async deletePiiDetector(tenantId: string, id: string): Promise<boolean> {
+    if (!isUuid(tenantId) || !isUuid(id)) return false;
+    const { count } = await this.prisma.customPiiDetector.deleteMany({ where: { id, tenantId } });
+    return count === 1;
+  }
+
+  // ---------------------------------------------------------------- SSO
+
+  async joinViaSso(tenantId: string, userId: string): Promise<boolean> {
+    if (!isUuid(tenantId) || !isUuid(userId)) throw new AccountsError('org_deleted', 'Organization not found.');
+    return this.prisma.$transaction(async (tx) => {
+      const rows = await tx.$queryRaw<TenantRow[]>`SELECT * FROM "Tenant" WHERE id = ${tenantId} AND "deletedAt" IS NULL FOR UPDATE`;
+      const org = rows[0];
+      if (!org) throw new AccountsError('org_deleted', 'Organization not found.');
+      if (await tx.membership.findUnique({ where: { userId_tenantId: { userId, tenantId } } })) return false;
+      const cap = limitsOf(toTenant(org)).maxMembers;
+      if (cap !== null && (await tx.membership.count({ where: { tenantId } })) >= cap) throw memberLimit(cap);
+      await tx.membership.create({ data: { userId, tenantId, role: 'MEMBER' } });
+      return true;
+    });
+  }
+
+  async listSsoDomains(tenantId: string): Promise<SsoDomain[]> {
+    if (!isUuid(tenantId)) return [];
+    return (await this.prisma.ssoDomain.findMany({ where: { tenantId }, orderBy: { createdAt: 'asc' } })).map(toSsoDomain);
+  }
+
+  async addSsoDomain(tenantId: string, domain: string, verificationToken: string): Promise<SsoDomain> {
+    const row = await this.prisma.ssoDomain.upsert({ where: { tenantId_domain: { tenantId, domain } }, create: { tenantId, domain, verificationToken }, update: {} });
+    return toSsoDomain(row);
+  }
+
+  async deleteSsoDomain(tenantId: string, id: string): Promise<boolean> {
+    if (!isUuid(tenantId) || !isUuid(id)) return false;
+    const { count } = await this.prisma.ssoDomain.deleteMany({ where: { id, tenantId } });
+    return count === 1;
+  }
+
+  async markSsoDomainVerified(tenantId: string, id: string, now: Date): Promise<SsoDomain | null> {
+    if (!isUuid(tenantId) || !isUuid(id)) return null;
+    try {
+      const { count } = await this.prisma.ssoDomain.updateMany({ where: { id, tenantId, verifiedAt: null }, data: { verifiedAt: now } });
+      const row = await this.prisma.ssoDomain.findFirst({ where: { id, tenantId } });
+      if (!row || (count === 0 && row.verifiedAt === null)) return null;
+      return toSsoDomain(row);
+    } catch (err) {
+      // The partial unique index on verified domains: another org verified it first.
+      if (isKnownError(err, 'P2002') || (err instanceof Prisma.PrismaClientKnownRequestError && String(err.message).includes('SsoDomain_verified_domain_key'))) {
+        throw new AccountsError('domain_taken', 'Another organization already verified this domain.');
+      }
+      throw err;
+    }
+  }
+
+  async findVerifiedSsoDomain(domain: string): Promise<SsoDomain | null> {
+    const row = await this.prisma.ssoDomain.findFirst({ where: { domain, verifiedAt: { not: null }, tenant: { deletedAt: null } } });
+    return row ? toSsoDomain(row) : null;
+  }
+
+  async getSsoConnection(tenantId: string): Promise<SsoConnection | null> {
+    if (!isUuid(tenantId)) return null;
+    const row = await this.prisma.ssoConnection.findUnique({ where: { tenantId } });
+    return row ? toSsoConnection(row) : null;
+  }
+
+  async getSsoConnectionByProvider(providerId: string): Promise<SsoConnection | null> {
+    const row = await this.prisma.ssoConnection.findUnique({ where: { providerId } });
+    return row ? toSsoConnection(row) : null;
+  }
+
+  async setSsoConnection(c: Omit<SsoConnection, 'createdAt'>): Promise<SsoConnection> {
+    const data = { providerId: c.providerId, type: c.type, displayName: c.displayName, enabled: c.enabled };
+    return toSsoConnection(await this.prisma.ssoConnection.upsert({ where: { tenantId: c.tenantId }, create: { tenantId: c.tenantId, ...data }, update: data }));
+  }
+
+  async deleteSsoConnection(tenantId: string): Promise<boolean> {
+    if (!isUuid(tenantId)) return false;
+    const { count } = await this.prisma.ssoConnection.deleteMany({ where: { tenantId } });
+    return count === 1;
+  }
+
+  // ---------------------------------------------------------------- contact requests
+
+  async createContactRequest(input: NewContactRequest): Promise<ContactRequest> {
+    return toContact(await this.prisma.contactRequest.create({ data: input }));
+  }
+
+  async listContactRequests(limit: number): Promise<ContactRequest[]> {
+    return (await this.prisma.contactRequest.findMany({ orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: limit })).map(toContact);
+  }
+
+  async setContactRequestStatus(id: string, status: ContactRequest['status']): Promise<ContactRequest | null> {
+    if (!isUuid(id)) return null;
+    const { count } = await this.prisma.contactRequest.updateMany({ where: { id }, data: { status } });
+    if (count !== 1) return null;
+    const row = await this.prisma.contactRequest.findUnique({ where: { id } });
+    return row ? toContact(row) : null;
   }
 }

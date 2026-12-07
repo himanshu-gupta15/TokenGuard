@@ -2,6 +2,7 @@
  * Persistence boundary. PrismaStore is the real implementation; MemoryStore backs the fast test
  * suite. Both are run against the same contract tests (tests/contract/store.contract.ts).
  */
+import type { BillingPlan, PlanId, PlanState } from '../billing/plans.js';
 import type { SealedSecret } from '../crypto/secretBox.js';
 
 export type TenantStatus = 'active' | 'disabled';
@@ -24,7 +25,16 @@ export interface Tenant {
   createdAt: Date;
   /** Set when the organization was deleted (it is also disabled). */
   deletedAt: Date | null;
+  /** What billing grants (kept in step with the subscription by webhooks and the reconcile job). */
+  billingPlan: BillingPlan;
+  /** Set by a super admin (Enterprise, or a manual plan); wins over billingPlan. */
+  planOverride: PlanId | null;
+  /** After a downgrade: the longer retention kept until retentionKeepUntil (the warning period). */
+  retentionKeepDays: number | null;
+  retentionKeepUntil: Date | null;
 }
+
+export type { PlanState };
 
 /** Tenant settings an admin can change (null = gateway default). */
 export type TenantSettings = Pick<Tenant, 'monthlyBudgetUsd' | 'cacheSimilarityThreshold' | 'piiEnabled' | 'piiDetectors'>;
@@ -55,6 +65,8 @@ export interface KeyWithTenant extends ApiKeyRecord {
   tenantCacheThreshold: number | null;
   tenantPiiEnabled: boolean | null;
   tenantPiiDetectors: string[];
+  /** The plan in force (planOverride ?? billingPlan). */
+  tenantPlan: PlanId;
 }
 
 export interface KeyLimits {
@@ -130,6 +142,11 @@ export interface Store {
   listTenants(): Promise<Tenant[]>;
   /** Updates only the given settings. Returns null if the tenant does not exist. */
   updateTenantSettings(id: string, patch: Partial<TenantSettings>): Promise<Tenant | null>;
+  /**
+   * Sets or clears a super admin's plan override, adjusting retention as a plan change does
+   * (a shorter retention starts after the warning period). Null if the tenant does not exist.
+   */
+  setPlanOverride(id: string, plan: PlanId | null, now: number): Promise<Tenant | null>;
 
   createApiKey(key: NewApiKey): Promise<ApiKeyRecord>;
   listApiKeys(tenantId: string): Promise<ApiKeyRecord[]>;

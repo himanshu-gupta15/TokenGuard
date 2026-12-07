@@ -7,6 +7,7 @@
  * single-use invites) is enforced here, inside one transaction, not in the route handlers.
  */
 import type { Tenant } from '../db/store.js';
+import type { CustomPiiDetector, NewCustomPiiDetector } from '../pii/custom.js';
 
 export const ROLES = ['OWNER', 'ADMIN', 'MEMBER'] as const;
 export type Role = (typeof ROLES)[number];
@@ -88,7 +89,11 @@ export type AccountsErrorCode =
   | 'invite_invalid'
   | 'invite_email_mismatch'
   | 'owner_required'
-  | 'org_deleted';
+  | 'org_deleted'
+  | 'member_limit'
+  | 'detector_limit'
+  | 'detector_name_taken'
+  | 'domain_taken';
 
 export class AccountsError extends Error {
   constructor(
@@ -140,14 +145,20 @@ export interface AccountsStore {
   /** Makes `toUserId` (already a member) an OWNER and `fromUserId` an ADMIN. */
   transferOwnership(tenantId: string, fromUserId: string, toUserId: string): Promise<void>;
 
-  /** Replaces any pending invite for (org, email) and stores a new one. */
+  /**
+   * Replaces any pending invite for (org, email) and stores a new one. Throws 'member_limit' when
+   * the org's plan caps members and members + other pending invites already reach the cap
+   * (counted with the org locked, so concurrent invites cannot pass it).
+   */
   createInvite(input: { tenantId: string; email: string; role: Role; tokenHash: string; expiresAt: Date; invitedById: string | null }): Promise<Invite>;
   listPendingInvites(tenantId: string, now: Date): Promise<Invite[]>;
   /** Returns false if no pending invite with that id exists in the org. */
   revokeInvite(tenantId: string, inviteId: string): Promise<boolean>;
   /**
    * Accepts a pending, unexpired invite whose email equals the user's (single use). Throws
-   * 'invite_invalid', 'invite_email_mismatch' or 'already_member'.
+   * 'invite_invalid', 'invite_email_mismatch', 'already_member', or 'member_limit' when the org
+   * is at its plan's member cap (checked with the org locked: concurrent accepts cannot pass it;
+   * the invite stays pending).
    */
   acceptInvite(tokenHash: string, user: User, now: Date): Promise<AcceptResult>;
 
@@ -160,7 +171,73 @@ export interface AccountsStore {
 
   audit(entry: AuditEntry): Promise<void>;
   listAudit(tenantId: string, limit: number): Promise<AuditRecord[]>;
+
+  // ---- Custom PII detectors (Phase 11). Limits are checked with the org locked.
+  listPiiDetectors(tenantId: string): Promise<CustomPiiDetector[]>;
+  /** Throws 'detector_limit' at `max`, 'detector_name_taken' for a name that differs only by `_`. */
+  createPiiDetector(tenantId: string, detector: NewCustomPiiDetector, max: number): Promise<CustomPiiDetector>;
+  /** Null if no such detector in the org. A renamed detector is checked like a new one. */
+  updatePiiDetector(tenantId: string, id: string, patch: Partial<NewCustomPiiDetector>): Promise<CustomPiiDetector | null>;
+  deletePiiDetector(tenantId: string, id: string): Promise<boolean>;
+
+  // ---- SSO (Phase 11)
+  /**
+   * Adds the user as a MEMBER (SSO sign-in for the org's verified domain). Returns false if they
+   * already belong to it. Throws 'member_limit' at the plan's cap and 'org_deleted'.
+   */
+  joinViaSso(tenantId: string, userId: string): Promise<boolean>;
+  listSsoDomains(tenantId: string): Promise<SsoDomain[]>;
+  /** Adds (or returns the existing) unverified domain claim for the org. */
+  addSsoDomain(tenantId: string, domain: string, verificationToken: string): Promise<SsoDomain>;
+  deleteSsoDomain(tenantId: string, id: string): Promise<boolean>;
+  /** Throws 'domain_taken' if another org verified this domain first. */
+  markSsoDomainVerified(tenantId: string, id: string, now: Date): Promise<SsoDomain | null>;
+  /** The org that verified `domain` (lower case), or null. */
+  findVerifiedSsoDomain(domain: string): Promise<SsoDomain | null>;
+  getSsoConnection(tenantId: string): Promise<SsoConnection | null>;
+  getSsoConnectionByProvider(providerId: string): Promise<SsoConnection | null>;
+  setSsoConnection(connection: Omit<SsoConnection, 'createdAt'>): Promise<SsoConnection>;
+  deleteSsoConnection(tenantId: string): Promise<boolean>;
+
+  // ---- Enterprise contact requests (Phase 11)
+  createContactRequest(input: NewContactRequest): Promise<ContactRequest>;
+  /** Newest first. */
+  listContactRequests(limit: number): Promise<ContactRequest[]>;
+  setContactRequestStatus(id: string, status: ContactRequest['status']): Promise<ContactRequest | null>;
 }
+
+export interface SsoDomain {
+  id: string;
+  tenantId: string;
+  domain: string;
+  verificationToken: string;
+  verifiedAt: Date | null;
+  createdAt: Date;
+}
+
+export interface SsoConnection {
+  tenantId: string;
+  providerId: string;
+  type: 'oidc' | 'saml';
+  displayName: string;
+  enabled: boolean;
+  createdAt: Date;
+}
+
+export interface ContactRequest {
+  id: string;
+  name: string;
+  email: string;
+  company: string;
+  teamSize: string;
+  monthlyRequests: string;
+  message: string;
+  ipHash: string | null;
+  status: 'new' | 'handled';
+  createdAt: Date;
+}
+
+export type NewContactRequest = Omit<ContactRequest, 'id' | 'status' | 'createdAt'>;
 
 /** The anonymised email of a soft-deleted user (frees the address, keeps the row unique). */
 export const deletedEmail = (userId: string): string => `deleted+${userId}@deleted.invalid`;

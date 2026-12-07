@@ -6,10 +6,14 @@
 import type { ChatChunk } from '../providers/types.js';
 import type { PiiSession } from './session.js';
 
-/** A possibly unfinished placeholder (tolerant form) that runs to the end of the text. */
-const PARTIAL = /^\[{0,2}\s*(?:P(?:I(?:I(?:[\s_-]*(?:[A-Z]{1,7}(?:[\s_-]*(?:\d+(?:\s*\]?)?)?)?)?)?)?)?)?$/i;
-/** Longest tail worth holding: "[[ PII_AADHAAR_123 ]" is well under this. */
-const MAX_HOLD = 48;
+/**
+ * A possibly unfinished placeholder (tolerant form) that runs to the end of the text. The type
+ * part allows letters, digits, `_` and `-`, which covers built-in types and custom ones
+ * ("CUSTOM_EMPLOYEE_ID"). Single character classes only: linear to test.
+ */
+const PARTIAL = /^\[{0,2}\s*(?:P(?:I(?:I(?:[\s_-]*(?:[A-Z][A-Z0-9_-]{0,44}(?:\s*(?:\d+(?:\s*\]?)?)?)?)?)?)?)?)?$/i;
+/** Longest tail worth holding: "[[ PII_CUSTOM_<32-char name>_12345 ]" is under this. */
+const MAX_HOLD = 72;
 
 /** Where the held-back tail starts (text.length = nothing to hold). */
 export function holdFrom(text: string): number {

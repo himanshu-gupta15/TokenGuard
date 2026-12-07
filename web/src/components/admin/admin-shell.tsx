@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
-import { ArrowLeft, BarChart3, Boxes, Building2, Tag } from "lucide-react";
+import { ArrowLeft, BarChart3, Boxes, Building2, Inbox, Tag } from "lucide-react";
 import { UserMenu } from "@/components/app/sidebar";
 import { Logo } from "@/components/logo";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -14,6 +14,7 @@ const NAV = [
   { href: "/admin/models", label: "Models & routes", icon: Boxes },
   { href: "/admin/prices", label: "Prices", icon: Tag },
   { href: "/admin/usage", label: "Platform usage", icon: BarChart3 },
+  { href: "/admin/contact", label: "Contact requests", icon: Inbox },
 ];
 
 export function AdminShell({ children }: { children: ReactNode }) {

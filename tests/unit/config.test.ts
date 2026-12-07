@@ -109,4 +109,48 @@ describe('config', () => {
     expect(parseByteSize('100')).toBe(100);
     expect(parseByteSize('lots')).toBeNull();
   });
+
+  describe('phase 11: billing, email, SSO', () => {
+    const rzp = {
+      FIREBASE_PROJECT_ID: 'demo-x',
+      WEB_ORIGINS: 'https://app.example',
+      RAZORPAY_KEY_ID: 'rzp_test_abcdef123',
+      RAZORPAY_KEY_SECRET: 'test-secret',
+      RAZORPAY_WEBHOOK_SECRET: 'test-whsec',
+      RAZORPAY_PLAN_TEAM_MONTHLY: 'plan_monthly01',
+      RAZORPAY_PLAN_TEAM_YEARLY: 'plan_yearly001',
+    };
+
+    it('defaults: Team prices in paise, billing off, SSO off, jobs on', () => {
+      const c = loadConfig(TEST_ENV);
+      expect(c).toMatchObject({ PLAN_TEAM_MONTHLY_PAISE: 149_900, PLAN_TEAM_YEARLY_PAISE: 1_499_000, SSO_ENABLED: false, JOBS_ENABLED: true, RAZORPAY_LIVE_MODE: false });
+      expect(c.RAZORPAY_KEY_ID).toBeUndefined();
+      expect(loadConfig({ ...TEST_ENV, PLAN_TEAM_MONTHLY_PAISE: '199900' }).PLAN_TEAM_MONTHLY_PAISE).toBe(199_900);
+      expect(configError({ ...TEST_ENV, PLAN_TEAM_MONTHLY_PAISE: '1499.5' }).issues.join()).toContain('PLAN_TEAM_MONTHLY_PAISE');
+    });
+
+    it('Razorpay settings are all or nothing, with distinct plans and accounts on', () => {
+      expect(loadConfig({ ...TEST_ENV, ...rzp }).RAZORPAY_KEY_ID).toBe('rzp_test_abcdef123');
+      expect(configError({ ...TEST_ENV, ...rzp, RAZORPAY_WEBHOOK_SECRET: undefined }).issues.join()).toContain('RAZORPAY_WEBHOOK_SECRET: is required');
+      expect(configError({ ...TEST_ENV, ...rzp, RAZORPAY_PLAN_TEAM_YEARLY: 'plan_monthly01' }).issues.join()).toContain('must differ');
+      expect(configError({ ...TEST_ENV, ...rzp, FIREBASE_PROJECT_ID: undefined }).issues.join()).toContain('FIREBASE_PROJECT_ID');
+      expect(configError({ ...TEST_ENV, ...rzp, RAZORPAY_KEY_ID: 'pk_test_123456' }).issues.join()).toContain('RAZORPAY_KEY_ID');
+    });
+
+    it('live keys need RAZORPAY_LIVE_MODE=true, and live mode needs live keys; secrets are not echoed', () => {
+      const err = configError({ ...TEST_ENV, ...rzp, RAZORPAY_KEY_ID: 'rzp_live_abcdef123' });
+      expect(err.issues.join()).toContain('RAZORPAY_LIVE_MODE=true');
+      expect(err.message).not.toContain('test-secret');
+      expect(loadConfig({ ...TEST_ENV, ...rzp, RAZORPAY_KEY_ID: 'rzp_live_abcdef123', RAZORPAY_LIVE_MODE: 'true' }).RAZORPAY_LIVE_MODE).toBe(true);
+      expect(configError({ ...TEST_ENV, ...rzp, RAZORPAY_LIVE_MODE: 'true' }).issues.join()).toContain('needs a live RAZORPAY_KEY_ID');
+    });
+
+    it('Resend needs a sender; SSO needs accounts; GSTIN is checked', () => {
+      expect(configError({ ...TEST_ENV, RESEND_API_KEY: 're_testtesttest' }).issues.join()).toContain('EMAIL_FROM');
+      expect(loadConfig({ ...TEST_ENV, RESEND_API_KEY: 're_testtesttest', EMAIL_FROM: 'TG <a@b.example>' }).EMAIL_FROM).toBe('TG <a@b.example>');
+      expect(configError({ ...TEST_ENV, SSO_ENABLED: 'true' }).issues.join()).toContain('FIREBASE_PROJECT_ID');
+      expect(configError({ ...TEST_ENV, BILLING_GSTIN: '12345' }).issues.join()).toContain('GSTIN');
+      expect(loadConfig({ ...TEST_ENV, BILLING_GSTIN: '29ABCDE1234F1Z5' }).BILLING_GSTIN).toBe('29ABCDE1234F1Z5');
+    });
+  });
 });

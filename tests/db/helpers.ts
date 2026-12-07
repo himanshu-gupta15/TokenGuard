@@ -23,10 +23,11 @@ afterAll(async () => {
 });
 
 export async function resetDatabases(): Promise<void> {
-  await pool.query('TRUNCATE "ApiKey", "ProviderCredential", "Model", "Tenant", "ModelPrice", "User", "AuditLog" CASCADE');
+  await pool.query('TRUNCATE "ApiKey", "ProviderCredential", "Model", "Tenant", "ModelPrice", "User", "AuditLog", "BillingEvent", "InvoiceCounter", "ContactRequest" CASCADE');
   await redis.flushdb();
   // Dedup tokens live with the table's parts, so TRUNCATE also forgets them.
   await clickhouse.command({ query: 'TRUNCATE TABLE IF EXISTS usage_events' });
+  await clickhouse.command({ query: 'TRUNCATE TABLE IF EXISTS usage_spend_daily' });
   await dropTestCollections();
 }
 

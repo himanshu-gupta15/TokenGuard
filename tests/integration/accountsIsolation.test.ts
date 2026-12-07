@@ -36,10 +36,19 @@ const BODY: Record<string, object> = {
   'patch /api/app/orgs/:orgId/keys/:keyId': { rpm_limit: 1 },
   'put /api/app/orgs/:orgId/provider-keys/:provider': { api_key: 'sk-fakefakeatk5678' },
   'patch /api/super/orgs/:orgId': { status: 'disabled' },
+  'patch /api/super/orgs/:orgId/plan': { plan: 'enterprise' },
+  'patch /api/super/contact-requests/:requestId': { status: 'handled' },
+  'post /api/app/orgs/:orgId/billing/subscribe': { interval: 'yearly' },
+  'post /api/app/orgs/:orgId/billing/interval': { interval: 'yearly' },
+  'post /api/app/orgs/:orgId/pii-detectors': { name: 'ATTACK', pattern: 'x\\d', should_match: ['x1'] },
+  'post /api/app/orgs/:orgId/pii-detectors/test': { pattern: 'x', should_match: ['x'] },
+  'patch /api/app/orgs/:orgId/pii-detectors/:detectorId': { enabled: false },
+  'post /api/app/orgs/:orgId/sso/domains': { domain: 'attacker.example' },
+  'put /api/app/orgs/:orgId/sso/connection': { type: 'oidc', display_name: 'Evil', issuer: 'https://idp.attacker.example', client_id: 'c', client_secret: 's' },
 };
 
 /** Parameters that name another org's resource, and parameters that are global enums. */
-const ID_PARAMS = ['orgId', 'keyId', 'userId', 'inviteId'] as const;
+const ID_PARAMS = ['orgId', 'keyId', 'userId', 'inviteId', 'detectorId', 'domainId', 'paymentId', 'requestId'] as const;
 const ENUM_PARAMS = ['provider'] as const;
 
 let mock: RunningMock;
@@ -51,7 +60,7 @@ const b: Record<string, string> = {};
 
 beforeAll(async () => {
   mock = await startMockProvider();
-  gw = await buildAccountsGateway({ mockUrl: mock.url });
+  gw = await buildAccountsGateway({ mockUrl: mock.url, env: { SSO_ENABLED: 'true' } });
   attacker = await gw.login('attacker');
   a.orgId = (await attacker.post('/api/app/orgs', { name: 'Org A' })).body.id;
   a.keyId = (await attacker.post(`/api/app/orgs/${a.orgId}/keys`, { name: 'a' })).body.id;
@@ -67,6 +76,15 @@ beforeAll(async () => {
   b.userId = (await colleague.get('/api/app/me')).body.user.id;
   b.provider = 'openai';
   a.provider = 'openai';
+  // Org B on a paid Team plan, with a detector, a claimed SSO domain and an invoice.
+  const checkout = await victim.post(`/api/app/orgs/${b.orgId}/billing/subscribe`, { interval: 'monthly' });
+  await gw.razorpay.pay(checkout.body.checkout.subscription_id);
+  b.paymentId = (await victim.get(`/api/app/orgs/${b.orgId}/billing`)).body.payments[0].id;
+  b.detectorId = (await victim.post(`/api/app/orgs/${b.orgId}/pii-detectors`, { name: 'EMPLOYEE_ID', pattern: 'EMP-\\d{5}', should_match: ['EMP-12345'] })).body.id;
+  b.domainId = (await victim.post(`/api/app/orgs/${b.orgId}/sso/domains`, { domain: 'victim.example' })).body.id;
+  await victim.post('/api/contact', { name: 'V', email: 'v@victim.example', company: 'Victim', team_size: '1-10', monthly_requests: '<100k', message: 'hi' });
+  b.requestId = gw.accounts.contactRequests[0]?.id ?? '';
+  for (const [k, v] of Object.entries(b)) if (!v) throw new Error(`setup did not produce ${k}`);
 });
 
 const fill = (path: string, ids: Record<string, string>) => path.replace(/:(\w+)/g, (_, p: string) => ids[p] ?? `missing-${p}`);
@@ -118,6 +136,18 @@ describe('tenant isolation (generated from the routes)', () => {
     const providers = (await victim.get(`/api/app/orgs/${b.orgId}/provider-keys`)).body.data;
     expect(providers.find((p: { provider: string }) => p.provider === 'openai').masked_key).toBe('sk-…5678');
     expect(gw.accounts.auditLog.filter((e) => e.tenantId === b.orgId && e.actorUserId !== null && e.action.startsWith('super'))).toEqual([]);
+    const plan = (await victim.get(`/api/app/orgs/${b.orgId}/plan`)).body;
+    expect(plan).toMatchObject({ plan: 'team', plan_override: null, cancel_at_period_end: false });
+    const billing = (await victim.get(`/api/app/orgs/${b.orgId}/billing`)).body;
+    expect(billing.subscription).toMatchObject({ status: 'active', interval: 'monthly', pending_interval: null });
+    const detectors = (await victim.get(`/api/app/orgs/${b.orgId}/pii-detectors`)).body.data;
+    expect(detectors).toEqual([expect.objectContaining({ id: b.detectorId, enabled: true, name: 'EMPLOYEE_ID' })]);
+    const sso = (await victim.get(`/api/app/orgs/${b.orgId}/sso`)).body;
+    expect(sso.domains).toEqual([expect.objectContaining({ id: b.domainId, domain: 'victim.example' })]);
+    expect(sso.connection).toBeNull();
+    expect(gw.accounts.contactRequests[0]?.status).toBe('new');
+    expect(gw.billing.subscriptions.filter((x) => x.tenantId === a.orgId)).toEqual([]);
+    await gw.close();
     await mock.close();
   });
 });

@@ -11,8 +11,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { authErrorMessage } from "@/lib/auth-errors";
-import { signInWithPassword, type SessionResult } from "@/lib/firebase";
+import { signInWithPassword, signInWithSso, type SessionResult } from "@/lib/firebase";
 import { safeNext } from "@/lib/redirect";
+
+/** Shown when the deployment runs the gateway with SSO_ENABLED (compiled in, like the Firebase config). */
+const SSO_ENABLED = process.env.NEXT_PUBLIC_SSO_ENABLED === "true";
 
 const schema = z.object({
   email: z.email("Enter a valid email address."),
@@ -23,6 +26,7 @@ export function SignInForm({ next }: { next: string | null }) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const form = useForm<z.infer<typeof schema>>({ resolver: zodResolver(schema), defaultValues: { email: "", password: "" } });
+  const [sso, setSso] = useState(false);
   const done = (r: SessionResult) => router.replace(r.user.email_verified ? safeNext(next) : `/verify-email?next=${encodeURIComponent(safeNext(next))}`);
   const onSubmit = form.handleSubmit(async ({ email, password }) => {
     setError(null);
@@ -66,6 +70,29 @@ export function SignInForm({ next }: { next: string | null }) {
           {isSubmitting ? "Signing in…" : "Sign in"}
         </Button>
       </form>
+      {SSO_ENABLED ? (
+        <Button
+          type="button"
+          variant="ghost"
+          className="w-full"
+          disabled={sso}
+          onClick={async () => {
+            const email = form.getValues("email").trim();
+            if (!email) return setError("Enter your work email first, then choose single sign-on.");
+            setError(null);
+            setSso(true);
+            try {
+              done(await signInWithSso(email));
+            } catch (err) {
+              setError(authErrorMessage(err));
+            } finally {
+              setSso(false);
+            }
+          }}
+        >
+          {sso ? "Opening your identity provider…" : "Sign in with SSO"}
+        </Button>
+      ) : null}
     </>
   );
 }
