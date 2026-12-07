@@ -14,7 +14,7 @@ export default defineConfig(
     },
   },
   {
-    files: ['eslint.config.js'],
+    files: ['eslint.config.js', 'bench/**/*.ts'],
     rules: { 'no-console': 'off' },
   },
 );

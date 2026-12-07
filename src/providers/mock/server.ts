@@ -38,6 +38,13 @@ export const mockOptionsSchema = z.object({
   /** Leave usage out of the response, even when stream_options.include_usage is requested. */
   omit_usage: z.boolean().default(false),
   finish_reason: z.string().default('stop'),
+  /** Answer with the text of the last user message (a model repeating what it was sent). */
+  echo: z.boolean().default(false),
+  /** Stream content (and tool arguments) in chunks of 1..chunk_chars characters instead of words. */
+  chunk_chars: z.number().int().positive().max(1000).optional(),
+  chunk_seed: z.number().int().default(7),
+  /** Answer with this tool call (finish_reason tool_calls); streamed arguments are chunked. */
+  tool_call: z.object({ name: z.string(), arguments: z.string() }).optional(),
 });
 export type MockOptions = z.infer<typeof mockOptionsSchema>;
 
@@ -89,6 +96,25 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
 /** Rough token count: words and punctuation. Good enough for a fake. */
 function roughTokens(text: string): number {
   return (text.match(/\w+|[^\s\w]/g) ?? []).length;
+}
+
+function lastUserText(messages: unknown): string {
+  if (!Array.isArray(messages)) return '';
+  const last = [...messages].reverse().find((m: { role?: unknown }) => m?.role === 'user');
+  return last ? messagesText([last]) : '';
+}
+
+/** Words, or random character chunks of 1..max when `max` is set. */
+function pieces(text: string, max: number | undefined, seed: number): string[] {
+  if (max === undefined) return text.match(/\s*\S+/g) ?? [];
+  const random = mulberry32(seed);
+  const out: string[] = [];
+  for (let i = 0; i < text.length; ) {
+    const size = 1 + Math.floor(random() * max);
+    out.push(text.slice(i, i + size));
+    i += size;
+  }
+  return out;
 }
 
 function messagesText(messages: unknown): string {
@@ -242,12 +268,15 @@ export function createMockProvider(): MockProvider {
     const id = `chatcmpl-mock-${Date.now().toString(36)}`;
     const created = Math.floor(Date.now() / 1000);
     const n = Number.isInteger(req.body.n) && req.body.n > 0 ? (req.body.n as number) : 1;
-    const pieces = opts.content.match(/\s*\S+/g) ?? [];
+    const content = opts.echo ? lastUserText(req.body.messages) : opts.content;
+    const contentPieces = pieces(content, opts.chunk_chars, opts.chunk_seed);
+    const toolCall = opts.tool_call ? { id: 'call_mock_1', type: 'function', function: opts.tool_call } : null;
+    const finish = toolCall ? 'tool_calls' : opts.finish_reason;
     const promptTokens = roughTokens(messagesText(req.body.messages));
     const usage = {
       prompt_tokens: promptTokens,
-      completion_tokens: pieces.length,
-      total_tokens: promptTokens + pieces.length,
+      completion_tokens: contentPieces.length,
+      total_tokens: promptTokens + contentPieces.length,
     };
 
     if (!stream) {
@@ -262,9 +291,9 @@ export function createMockProvider(): MockProvider {
         model,
         choices: Array.from({ length: n }, (_, index) => ({
           index,
-          message: { role: 'assistant', content: opts.content, refusal: null },
+          message: toolCall ? { role: 'assistant', content: null, refusal: null, tool_calls: [toolCall] } : { role: 'assistant', content, refusal: null },
           logprobs: null,
-          finish_reason: opts.finish_reason,
+          finish_reason: finish,
         })),
         ...(opts.omit_usage ? {} : { usage }),
       });
@@ -296,7 +325,13 @@ export function createMockProvider(): MockProvider {
 
     if (opts.scenario === 'stall' && opts.fail_after_chunks === 0) return; // headers only, then silence
     writer.event(chunk({ role: 'assistant', content: '' }, null));
-    for (const [i, piece] of pieces.entries()) {
+    if (toolCall) {
+      writer.event(chunk({ tool_calls: [{ index: 0, id: toolCall.id, type: 'function', function: { name: toolCall.function.name, arguments: '' } }] }, null));
+      for (const piece of pieces(toolCall.function.arguments, opts.chunk_chars ?? 4, opts.chunk_seed)) {
+        writer.event(chunk({ tool_calls: [{ index: 0, function: { arguments: piece } }] }, null));
+      }
+    }
+    for (const [i, piece] of (toolCall ? [] : contentPieces).entries()) {
       if (opts.scenario === 'stall' && i >= opts.fail_after_chunks) {
         writer.flush();
         return; // keep the connection open and send nothing more
@@ -326,7 +361,7 @@ export function createMockProvider(): MockProvider {
         if (abort.signal.aborted) return;
       }
     }
-    writer.event(chunk({}, opts.finish_reason));
+    writer.event(chunk({}, finish));
     if (req.body.stream_options?.include_usage === true && !opts.omit_usage) {
       writer.event(JSON.stringify({ id, object: 'chat.completion.chunk', created, model, choices: [], usage }));
     }

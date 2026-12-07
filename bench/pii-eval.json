@@ -1,0 +1,1830 @@
+{
+  "description": "Labeled PII detection set: realistic Indian PII in many formats, known-hard formats, and tricky non-PII numbers (ids, timestamps, URLs, code, prices). All numbers are generated test data with valid checksums, not real people. A case lists every PII value in its text; anything else found is a false positive.",
+  "cases": [
+    {
+      "id": "c1",
+      "category": "email",
+      "text": "Please send the invoice to priya.sharma@gmail.com by Friday.",
+      "pii": [
+        {
+          "type": "EMAIL",
+          "value": "priya.sharma@gmail.com"
+        }
+      ]
+    },
+    {
+      "id": "c2",
+      "category": "email",
+      "text": "My email is rahulverma1@yahoo.co.in",
+      "pii": [
+        {
+          "type": "EMAIL",
+          "value": "rahulverma1@yahoo.co.in"
+        }
+      ]
+    },
+    {
+      "id": "c3",
+      "category": "email",
+      "text": "Contact: ananya_iyer+news@outlook.com",
+      "pii": [
+        {
+          "type": "EMAIL",
+          "value": "ananya_iyer+news@outlook.com"
+        }
+      ]
+    },
+    {
+      "id": "c4",
+      "category": "email",
+      "text": "CC (vsingh@example.com) on the thread.",
+      "pii": [
+        {
+          "type": "EMAIL",
+          "value": "vsingh@example.com"
+        }
+      ]
+    },
+    {
+      "id": "c5",
+      "category": "email",
+      "text": "{\"name\": \"user\", \"email\": \"fatima.khan@company.in\"}",
+      "pii": [
+        {
+          "type": "EMAIL",
+          "value": "fatima.khan@company.in"
+        }
+      ]
+    },
+    {
+      "id": "c6",
+      "category": "email",
+      "text": "Reach out at arjunnair5@mail.iitb.ac.in, they handle refunds.",
+      "pii": [
+        {
+          "type": "EMAIL",
+          "value": "arjunnair5@mail.iitb.ac.in"
+        }
+      ]
+    },
+    {
+      "id": "c7",
+      "category": "email",
+      "text": "Forwarded from SNEHA_PATEL+NEWS@PROTON.ME",
+      "pii": [
+        {
+          "type": "EMAIL",
+          "value": "SNEHA_PATEL+NEWS@PROTON.ME"
+        }
+      ]
+    },
+    {
+      "id": "c8",
+      "category": "email",
+      "text": "Hi team, I'm switching to rdas@rediffmail.com — please update records.",
+      "pii": [
+        {
+          "type": "EMAIL",
+          "value": "rdas@rediffmail.com"
+        }
+      ]
+    },
+    {
+      "id": "c9",
+      "category": "email",
+      "text": "Please send the invoice to meera.joshi@gmail.com by Friday.",
+      "pii": [
+        {
+          "type": "EMAIL",
+          "value": "meera.joshi@gmail.com"
+        }
+      ]
+    },
+    {
+      "id": "c10",
+      "category": "email",
+      "text": "My email is kabirmalhotra9@yahoo.co.in",
+      "pii": [
+        {
+          "type": "EMAIL",
+          "value": "kabirmalhotra9@yahoo.co.in"
+        }
+      ]
+    },
+    {
+      "id": "c11",
+      "category": "email",
+      "text": "Contact: priya_sharma+news@outlook.com",
+      "pii": [
+        {
+          "type": "EMAIL",
+          "value": "priya_sharma+news@outlook.com"
+        }
+      ]
+    },
+    {
+      "id": "c12",
+      "category": "email",
+      "text": "CC (rverma@example.com) on the thread.",
+      "pii": [
+        {
+          "type": "EMAIL",
+          "value": "rverma@example.com"
+        }
+      ]
+    },
+    {
+      "id": "c13",
+      "category": "email",
+      "text": "{\"name\": \"user\", \"email\": \"ananya.iyer@company.in\"}",
+      "pii": [
+        {
+          "type": "EMAIL",
+          "value": "ananya.iyer@company.in"
+        }
+      ]
+    },
+    {
+      "id": "c14",
+      "category": "email",
+      "text": "Reach out at vikramsingh13@mail.iitb.ac.in, they handle refunds.",
+      "pii": [
+        {
+          "type": "EMAIL",
+          "value": "vikramsingh13@mail.iitb.ac.in"
+        }
+      ]
+    },
+    {
+      "id": "c15",
+      "category": "email",
+      "text": "Forwarded from FATIMA_KHAN+NEWS@PROTON.ME",
+      "pii": [
+        {
+          "type": "EMAIL",
+          "value": "FATIMA_KHAN+NEWS@PROTON.ME"
+        }
+      ]
+    },
+    {
+      "id": "c16",
+      "category": "email",
+      "text": "Hi team, I'm switching to anair@rediffmail.com — please update records.",
+      "pii": [
+        {
+          "type": "EMAIL",
+          "value": "anair@rediffmail.com"
+        }
+      ]
+    },
+    {
+      "id": "c17",
+      "category": "email",
+      "text": "Please send the invoice to sneha.patel@gmail.com by Friday.",
+      "pii": [
+        {
+          "type": "EMAIL",
+          "value": "sneha.patel@gmail.com"
+        }
+      ]
+    },
+    {
+      "id": "c18",
+      "category": "email",
+      "text": "My email is rohandas17@yahoo.co.in",
+      "pii": [
+        {
+          "type": "EMAIL",
+          "value": "rohandas17@yahoo.co.in"
+        }
+      ]
+    },
+    {
+      "id": "c19",
+      "category": "email",
+      "text": "Contact: meera_joshi+news@outlook.com",
+      "pii": [
+        {
+          "type": "EMAIL",
+          "value": "meera_joshi+news@outlook.com"
+        }
+      ]
+    },
+    {
+      "id": "c20",
+      "category": "email",
+      "text": "CC (kmalhotra@example.com) on the thread.",
+      "pii": [
+        {
+          "type": "EMAIL",
+          "value": "kmalhotra@example.com"
+        }
+      ]
+    },
+    {
+      "id": "c21",
+      "category": "email",
+      "text": "{\"name\": \"user\", \"email\": \"priya.sharma@company.in\"}",
+      "pii": [
+        {
+          "type": "EMAIL",
+          "value": "priya.sharma@company.in"
+        }
+      ]
+    },
+    {
+      "id": "c22",
+      "category": "email",
+      "text": "Reach out at rahulverma21@mail.iitb.ac.in, they handle refunds.",
+      "pii": [
+        {
+          "type": "EMAIL",
+          "value": "rahulverma21@mail.iitb.ac.in"
+        }
+      ]
+    },
+    {
+      "id": "c23",
+      "category": "email",
+      "text": "Forwarded from ANANYA_IYER+NEWS@PROTON.ME",
+      "pii": [
+        {
+          "type": "EMAIL",
+          "value": "ANANYA_IYER+NEWS@PROTON.ME"
+        }
+      ]
+    },
+    {
+      "id": "c24",
+      "category": "email",
+      "text": "Hi team, I'm switching to vsingh@rediffmail.com — please update records.",
+      "pii": [
+        {
+          "type": "EMAIL",
+          "value": "vsingh@rediffmail.com"
+        }
+      ]
+    },
+    {
+      "id": "c25",
+      "category": "phone",
+      "text": "Call me on 8369661878 after 6pm.",
+      "pii": [
+        {
+          "type": "PHONE",
+          "value": "8369661878"
+        }
+      ]
+    },
+    {
+      "id": "c26",
+      "category": "phone",
+      "text": "Mobile: +91 83715 22788",
+      "pii": [
+        {
+          "type": "PHONE",
+          "value": "+91 83715 22788"
+        }
+      ]
+    },
+    {
+      "id": "c27",
+      "category": "phone",
+      "text": "WhatsApp +91-6473239844 for the delivery update",
+      "pii": [
+        {
+          "type": "PHONE",
+          "value": "+91-6473239844"
+        }
+      ]
+    },
+    {
+      "id": "c28",
+      "category": "phone",
+      "text": "mera number 919113359472 hai, please call karo",
+      "pii": [
+        {
+          "type": "PHONE",
+          "value": "919113359472"
+        }
+      ]
+    },
+    {
+      "id": "c29",
+      "category": "phone",
+      "text": "The customer's contact number is 07883587150.",
+      "pii": [
+        {
+          "type": "PHONE",
+          "value": "07883587150"
+        }
+      ]
+    },
+    {
+      "id": "c30",
+      "category": "phone",
+      "text": "Call me on 83623-44940 after 6pm.",
+      "pii": [
+        {
+          "type": "PHONE",
+          "value": "83623-44940"
+        }
+      ]
+    },
+    {
+      "id": "c31",
+      "category": "phone",
+      "text": "Mobile: 716 022 4284",
+      "pii": [
+        {
+          "type": "PHONE",
+          "value": "716 022 4284"
+        }
+      ]
+    },
+    {
+      "id": "c32",
+      "category": "phone",
+      "text": "WhatsApp +918866054562 for the delivery update",
+      "pii": [
+        {
+          "type": "PHONE",
+          "value": "+918866054562"
+        }
+      ]
+    },
+    {
+      "id": "c33",
+      "category": "phone",
+      "text": "mera number 7925960663 hai, please call karo",
+      "pii": [
+        {
+          "type": "PHONE",
+          "value": "7925960663"
+        }
+      ]
+    },
+    {
+      "id": "c34",
+      "category": "phone",
+      "text": "The customer's contact number is +91 96279 41568.",
+      "pii": [
+        {
+          "type": "PHONE",
+          "value": "+91 96279 41568"
+        }
+      ]
+    },
+    {
+      "id": "c35",
+      "category": "phone",
+      "text": "Call me on +91-8609024838 after 6pm.",
+      "pii": [
+        {
+          "type": "PHONE",
+          "value": "+91-8609024838"
+        }
+      ]
+    },
+    {
+      "id": "c36",
+      "category": "phone",
+      "text": "Mobile: 916844037879",
+      "pii": [
+        {
+          "type": "PHONE",
+          "value": "916844037879"
+        }
+      ]
+    },
+    {
+      "id": "c37",
+      "category": "phone",
+      "text": "WhatsApp 08830256664 for the delivery update",
+      "pii": [
+        {
+          "type": "PHONE",
+          "value": "08830256664"
+        }
+      ]
+    },
+    {
+      "id": "c38",
+      "category": "phone",
+      "text": "mera number 89615-26436 hai, please call karo",
+      "pii": [
+        {
+          "type": "PHONE",
+          "value": "89615-26436"
+        }
+      ]
+    },
+    {
+      "id": "c39",
+      "category": "phone",
+      "text": "The customer's contact number is 732 315 9758.",
+      "pii": [
+        {
+          "type": "PHONE",
+          "value": "732 315 9758"
+        }
+      ]
+    },
+    {
+      "id": "c40",
+      "category": "phone",
+      "text": "Call me on +919344183063 after 6pm.",
+      "pii": [
+        {
+          "type": "PHONE",
+          "value": "+919344183063"
+        }
+      ]
+    },
+    {
+      "id": "c41",
+      "category": "phone",
+      "text": "Mobile: 6111777324",
+      "pii": [
+        {
+          "type": "PHONE",
+          "value": "6111777324"
+        }
+      ]
+    },
+    {
+      "id": "c42",
+      "category": "phone",
+      "text": "WhatsApp +91 93083 92259 for the delivery update",
+      "pii": [
+        {
+          "type": "PHONE",
+          "value": "+91 93083 92259"
+        }
+      ]
+    },
+    {
+      "id": "c43",
+      "category": "phone",
+      "text": "mera number +91-7738257566 hai, please call karo",
+      "pii": [
+        {
+          "type": "PHONE",
+          "value": "+91-7738257566"
+        }
+      ]
+    },
+    {
+      "id": "c44",
+      "category": "phone",
+      "text": "The customer's contact number is 917170144366.",
+      "pii": [
+        {
+          "type": "PHONE",
+          "value": "917170144366"
+        }
+      ]
+    },
+    {
+      "id": "c45",
+      "category": "phone",
+      "text": "Call me on 08344539964 after 6pm.",
+      "pii": [
+        {
+          "type": "PHONE",
+          "value": "08344539964"
+        }
+      ]
+    },
+    {
+      "id": "c46",
+      "category": "phone",
+      "text": "Mobile: 92043-99043",
+      "pii": [
+        {
+          "type": "PHONE",
+          "value": "92043-99043"
+        }
+      ]
+    },
+    {
+      "id": "c47",
+      "category": "phone",
+      "text": "WhatsApp 682 979 7468 for the delivery update",
+      "pii": [
+        {
+          "type": "PHONE",
+          "value": "682 979 7468"
+        }
+      ]
+    },
+    {
+      "id": "c48",
+      "category": "phone",
+      "text": "mera number +917756509706 hai, please call karo",
+      "pii": [
+        {
+          "type": "PHONE",
+          "value": "+917756509706"
+        }
+      ]
+    },
+    {
+      "id": "c49",
+      "category": "phone",
+      "text": "The customer's contact number is 7879582129.",
+      "pii": [
+        {
+          "type": "PHONE",
+          "value": "7879582129"
+        }
+      ]
+    },
+    {
+      "id": "c50",
+      "category": "aadhaar",
+      "text": "My Aadhaar number is 823876718871.",
+      "pii": [
+        {
+          "type": "AADHAAR",
+          "value": "823876718871"
+        }
+      ]
+    },
+    {
+      "id": "c51",
+      "category": "aadhaar",
+      "text": "Aadhaar: 3102 3440 3690",
+      "pii": [
+        {
+          "type": "AADHAAR",
+          "value": "3102 3440 3690"
+        }
+      ]
+    },
+    {
+      "id": "c52",
+      "category": "aadhaar",
+      "text": "UID 3027-4651-8462 linked with the bank account",
+      "pii": [
+        {
+          "type": "AADHAAR",
+          "value": "3027-4651-8462"
+        }
+      ]
+    },
+    {
+      "id": "c53",
+      "category": "aadhaar",
+      "text": "KYC done using 631557409778 yesterday",
+      "pii": [
+        {
+          "type": "AADHAAR",
+          "value": "631557409778"
+        }
+      ]
+    },
+    {
+      "id": "c54",
+      "category": "aadhaar",
+      "text": "aadhaar no. 3169 4496 4651, please verify",
+      "pii": [
+        {
+          "type": "AADHAAR",
+          "value": "3169 4496 4651"
+        }
+      ]
+    },
+    {
+      "id": "c55",
+      "category": "aadhaar",
+      "text": "My Aadhaar number is 6772-2018-4307.",
+      "pii": [
+        {
+          "type": "AADHAAR",
+          "value": "6772-2018-4307"
+        }
+      ]
+    },
+    {
+      "id": "c56",
+      "category": "aadhaar",
+      "text": "Aadhaar: 298597789668",
+      "pii": [
+        {
+          "type": "AADHAAR",
+          "value": "298597789668"
+        }
+      ]
+    },
+    {
+      "id": "c57",
+      "category": "aadhaar",
+      "text": "UID 3736 4940 6117 linked with the bank account",
+      "pii": [
+        {
+          "type": "AADHAAR",
+          "value": "3736 4940 6117"
+        }
+      ]
+    },
+    {
+      "id": "c58",
+      "category": "aadhaar",
+      "text": "KYC done using 9440-9469-7730 yesterday",
+      "pii": [
+        {
+          "type": "AADHAAR",
+          "value": "9440-9469-7730"
+        }
+      ]
+    },
+    {
+      "id": "c59",
+      "category": "aadhaar",
+      "text": "aadhaar no. 370084862108, please verify",
+      "pii": [
+        {
+          "type": "AADHAAR",
+          "value": "370084862108"
+        }
+      ]
+    },
+    {
+      "id": "c60",
+      "category": "aadhaar",
+      "text": "My Aadhaar number is 6560 2201 1281.",
+      "pii": [
+        {
+          "type": "AADHAAR",
+          "value": "6560 2201 1281"
+        }
+      ]
+    },
+    {
+      "id": "c61",
+      "category": "aadhaar",
+      "text": "Aadhaar: 2490-7640-1160",
+      "pii": [
+        {
+          "type": "AADHAAR",
+          "value": "2490-7640-1160"
+        }
+      ]
+    },
+    {
+      "id": "c62",
+      "category": "aadhaar",
+      "text": "UID 862427023340 linked with the bank account",
+      "pii": [
+        {
+          "type": "AADHAAR",
+          "value": "862427023340"
+        }
+      ]
+    },
+    {
+      "id": "c63",
+      "category": "aadhaar",
+      "text": "KYC done using 5008 0598 1026 yesterday",
+      "pii": [
+        {
+          "type": "AADHAAR",
+          "value": "5008 0598 1026"
+        }
+      ]
+    },
+    {
+      "id": "c64",
+      "category": "aadhaar",
+      "text": "aadhaar no. 9739-3036-4447, please verify",
+      "pii": [
+        {
+          "type": "AADHAAR",
+          "value": "9739-3036-4447"
+        }
+      ]
+    },
+    {
+      "id": "c65",
+      "category": "aadhaar",
+      "text": "My Aadhaar number is 750587834153.",
+      "pii": [
+        {
+          "type": "AADHAAR",
+          "value": "750587834153"
+        }
+      ]
+    },
+    {
+      "id": "c66",
+      "category": "aadhaar",
+      "text": "Aadhaar: 4484 4894 3483",
+      "pii": [
+        {
+          "type": "AADHAAR",
+          "value": "4484 4894 3483"
+        }
+      ]
+    },
+    {
+      "id": "c67",
+      "category": "aadhaar",
+      "text": "UID 6999-1572-4187 linked with the bank account",
+      "pii": [
+        {
+          "type": "AADHAAR",
+          "value": "6999-1572-4187"
+        }
+      ]
+    },
+    {
+      "id": "c68",
+      "category": "aadhaar",
+      "text": "KYC done using 401810728297 yesterday",
+      "pii": [
+        {
+          "type": "AADHAAR",
+          "value": "401810728297"
+        }
+      ]
+    },
+    {
+      "id": "c69",
+      "category": "aadhaar",
+      "text": "aadhaar no. 5242 3747 6693, please verify",
+      "pii": [
+        {
+          "type": "AADHAAR",
+          "value": "5242 3747 6693"
+        }
+      ]
+    },
+    {
+      "id": "c70",
+      "category": "pan",
+      "text": "PAN: TITPC5240Y",
+      "pii": [
+        {
+          "type": "PAN",
+          "value": "TITPC5240Y"
+        }
+      ]
+    },
+    {
+      "id": "c71",
+      "category": "pan",
+      "text": "My PAN card number is NUVCL7509E.",
+      "pii": [
+        {
+          "type": "PAN",
+          "value": "NUVCL7509E"
+        }
+      ]
+    },
+    {
+      "id": "c72",
+      "category": "pan",
+      "text": "Please quote AJKHC3457N on the TDS certificate",
+      "pii": [
+        {
+          "type": "PAN",
+          "value": "AJKHC3457N"
+        }
+      ]
+    },
+    {
+      "id": "c73",
+      "category": "pan",
+      "text": "Company PAN AVAFP0330D (for GST filing)",
+      "pii": [
+        {
+          "type": "PAN",
+          "value": "AVAFP0330D"
+        }
+      ]
+    },
+    {
+      "id": "c74",
+      "category": "pan",
+      "text": "PAN: IZPAX4807L",
+      "pii": [
+        {
+          "type": "PAN",
+          "value": "IZPAX4807L"
+        }
+      ]
+    },
+    {
+      "id": "c75",
+      "category": "pan",
+      "text": "My PAN card number is LHUTX3616M.",
+      "pii": [
+        {
+          "type": "PAN",
+          "value": "LHUTX3616M"
+        }
+      ]
+    },
+    {
+      "id": "c76",
+      "category": "pan",
+      "text": "Please quote OAIBI8215U on the TDS certificate",
+      "pii": [
+        {
+          "type": "PAN",
+          "value": "OAIBI8215U"
+        }
+      ]
+    },
+    {
+      "id": "c77",
+      "category": "pan",
+      "text": "Company PAN VQVLD8167D (for GST filing)",
+      "pii": [
+        {
+          "type": "PAN",
+          "value": "VQVLD8167D"
+        }
+      ]
+    },
+    {
+      "id": "c78",
+      "category": "pan",
+      "text": "PAN: OKXJP2829R",
+      "pii": [
+        {
+          "type": "PAN",
+          "value": "OKXJP2829R"
+        }
+      ]
+    },
+    {
+      "id": "c79",
+      "category": "pan",
+      "text": "My PAN card number is WTAGX9721E.",
+      "pii": [
+        {
+          "type": "PAN",
+          "value": "WTAGX9721E"
+        }
+      ]
+    },
+    {
+      "id": "c80",
+      "category": "pan",
+      "text": "Please quote FJXPJ7226P on the TDS certificate",
+      "pii": [
+        {
+          "type": "PAN",
+          "value": "FJXPJ7226P"
+        }
+      ]
+    },
+    {
+      "id": "c81",
+      "category": "pan",
+      "text": "Company PAN KLKCH2973D (for GST filing)",
+      "pii": [
+        {
+          "type": "PAN",
+          "value": "KLKCH2973D"
+        }
+      ]
+    },
+    {
+      "id": "c82",
+      "category": "pan",
+      "text": "PAN: RVMHS0349X",
+      "pii": [
+        {
+          "type": "PAN",
+          "value": "RVMHS0349X"
+        }
+      ]
+    },
+    {
+      "id": "c83",
+      "category": "pan",
+      "text": "My PAN card number is VERFM4999A.",
+      "pii": [
+        {
+          "type": "PAN",
+          "value": "VERFM4999A"
+        }
+      ]
+    },
+    {
+      "id": "c84",
+      "category": "pan",
+      "text": "Please quote YDRAU8632Z on the TDS certificate",
+      "pii": [
+        {
+          "type": "PAN",
+          "value": "YDRAU8632Z"
+        }
+      ]
+    },
+    {
+      "id": "c85",
+      "category": "pan",
+      "text": "Company PAN QSSTF3796K (for GST filing)",
+      "pii": [
+        {
+          "type": "PAN",
+          "value": "QSSTF3796K"
+        }
+      ]
+    },
+    {
+      "id": "c86",
+      "category": "card",
+      "text": "Charge my card 4488751964416995 for the renewal.",
+      "pii": [
+        {
+          "type": "CARD",
+          "value": "4488751964416995"
+        }
+      ]
+    },
+    {
+      "id": "c87",
+      "category": "card",
+      "text": "Card number: 5377 0256 4054 3253",
+      "pii": [
+        {
+          "type": "CARD",
+          "value": "5377 0256 4054 3253"
+        }
+      ]
+    },
+    {
+      "id": "c88",
+      "category": "card",
+      "text": "I paid with 379068169773330 but got no receipt",
+      "pii": [
+        {
+          "type": "CARD",
+          "value": "379068169773330"
+        }
+      ]
+    },
+    {
+      "id": "c89",
+      "category": "card",
+      "text": "credit card 6521348192875755 exp 09/27",
+      "pii": [
+        {
+          "type": "CARD",
+          "value": "6521348192875755"
+        }
+      ]
+    },
+    {
+      "id": "c90",
+      "category": "card",
+      "text": "Charge my card 6011 9832 0017 2733 for the renewal.",
+      "pii": [
+        {
+          "type": "CARD",
+          "value": "6011 9832 0017 2733"
+        }
+      ]
+    },
+    {
+      "id": "c91",
+      "category": "card",
+      "text": "Card number: 4627-5926-4209-0",
+      "pii": [
+        {
+          "type": "CARD",
+          "value": "4627-5926-4209-0"
+        }
+      ]
+    },
+    {
+      "id": "c92",
+      "category": "card",
+      "text": "I paid with 4774988758678009 but got no receipt",
+      "pii": [
+        {
+          "type": "CARD",
+          "value": "4774988758678009"
+        }
+      ]
+    },
+    {
+      "id": "c93",
+      "category": "card",
+      "text": "credit card 5540 5217 2815 3132 exp 09/27",
+      "pii": [
+        {
+          "type": "CARD",
+          "value": "5540 5217 2815 3132"
+        }
+      ]
+    },
+    {
+      "id": "c94",
+      "category": "card",
+      "text": "Charge my card 377024256512554 for the renewal.",
+      "pii": [
+        {
+          "type": "CARD",
+          "value": "377024256512554"
+        }
+      ]
+    },
+    {
+      "id": "c95",
+      "category": "card",
+      "text": "Card number: 6521432258159559",
+      "pii": [
+        {
+          "type": "CARD",
+          "value": "6521432258159559"
+        }
+      ]
+    },
+    {
+      "id": "c96",
+      "category": "card",
+      "text": "I paid with 6011 1509 0208 0362 but got no receipt",
+      "pii": [
+        {
+          "type": "CARD",
+          "value": "6011 1509 0208 0362"
+        }
+      ]
+    },
+    {
+      "id": "c97",
+      "category": "card",
+      "text": "credit card 4057-1681-4505-6 exp 09/27",
+      "pii": [
+        {
+          "type": "CARD",
+          "value": "4057-1681-4505-6"
+        }
+      ]
+    },
+    {
+      "id": "c98",
+      "category": "card",
+      "text": "Charge my card 4587103815766782 for the renewal.",
+      "pii": [
+        {
+          "type": "CARD",
+          "value": "4587103815766782"
+        }
+      ]
+    },
+    {
+      "id": "c99",
+      "category": "card",
+      "text": "Card number: 5105 1014 2700 0053",
+      "pii": [
+        {
+          "type": "CARD",
+          "value": "5105 1014 2700 0053"
+        }
+      ]
+    },
+    {
+      "id": "c100",
+      "category": "card",
+      "text": "I paid with 374784620713179 but got no receipt",
+      "pii": [
+        {
+          "type": "CARD",
+          "value": "374784620713179"
+        }
+      ]
+    },
+    {
+      "id": "c101",
+      "category": "card",
+      "text": "credit card 6521920028414684 exp 09/27",
+      "pii": [
+        {
+          "type": "CARD",
+          "value": "6521920028414684"
+        }
+      ]
+    },
+    {
+      "id": "c102",
+      "category": "card",
+      "text": "Charge my card 6011 4935 2144 0686 for the renewal.",
+      "pii": [
+        {
+          "type": "CARD",
+          "value": "6011 4935 2144 0686"
+        }
+      ]
+    },
+    {
+      "id": "c103",
+      "category": "card",
+      "text": "Card number: 4259-3272-5361-1",
+      "pii": [
+        {
+          "type": "CARD",
+          "value": "4259-3272-5361-1"
+        }
+      ]
+    },
+    {
+      "id": "c104",
+      "category": "mixed",
+      "text": "KYC form — Name: Priya Sharma, Email: vsingh@example.com, Mobile: +91 8821043979, PAN: IFDPU9862R, Aadhaar: 5760 5854 9237.",
+      "pii": [
+        {
+          "type": "EMAIL",
+          "value": "vsingh@example.com"
+        },
+        {
+          "type": "PHONE",
+          "value": "+91 8821043979"
+        },
+        {
+          "type": "PAN",
+          "value": "IFDPU9862R"
+        },
+        {
+          "type": "AADHAAR",
+          "value": "5760 5854 9237"
+        }
+      ]
+    },
+    {
+      "id": "c105",
+      "category": "mixed",
+      "text": "KYC form — Name: Rahul Verma, Email: fatima.khan@company.in, Mobile: +91 6071769630, PAN: CEEPD5437H, Aadhaar: 7510 2508 2801.",
+      "pii": [
+        {
+          "type": "EMAIL",
+          "value": "fatima.khan@company.in"
+        },
+        {
+          "type": "PHONE",
+          "value": "+91 6071769630"
+        },
+        {
+          "type": "PAN",
+          "value": "CEEPD5437H"
+        },
+        {
+          "type": "AADHAAR",
+          "value": "7510 2508 2801"
+        }
+      ]
+    },
+    {
+      "id": "c106",
+      "category": "mixed",
+      "text": "KYC form — Name: Ananya Iyer, Email: arjunnair5@mail.iitb.ac.in, Mobile: +91 6864297995, PAN: XTUPU0526C, Aadhaar: 6291 5679 8341.",
+      "pii": [
+        {
+          "type": "EMAIL",
+          "value": "arjunnair5@mail.iitb.ac.in"
+        },
+        {
+          "type": "PHONE",
+          "value": "+91 6864297995"
+        },
+        {
+          "type": "PAN",
+          "value": "XTUPU0526C"
+        },
+        {
+          "type": "AADHAAR",
+          "value": "6291 5679 8341"
+        }
+      ]
+    },
+    {
+      "id": "c107",
+      "category": "mixed",
+      "text": "KYC form — Name: Vikram Singh, Email: sneha_patel+news@proton.me, Mobile: +91 7659841360, PAN: TFZPY6089C, Aadhaar: 6653 4510 2916.",
+      "pii": [
+        {
+          "type": "EMAIL",
+          "value": "sneha_patel+news@proton.me"
+        },
+        {
+          "type": "PHONE",
+          "value": "+91 7659841360"
+        },
+        {
+          "type": "PAN",
+          "value": "TFZPY6089C"
+        },
+        {
+          "type": "AADHAAR",
+          "value": "6653 4510 2916"
+        }
+      ]
+    },
+    {
+      "id": "c108",
+      "category": "mixed",
+      "text": "KYC form — Name: Fatima Khan, Email: rdas@rediffmail.com, Mobile: +91 8566476066, PAN: LKXPQ4602J, Aadhaar: 8406 0598 4237.",
+      "pii": [
+        {
+          "type": "EMAIL",
+          "value": "rdas@rediffmail.com"
+        },
+        {
+          "type": "PHONE",
+          "value": "+91 8566476066"
+        },
+        {
+          "type": "PAN",
+          "value": "LKXPQ4602J"
+        },
+        {
+          "type": "AADHAAR",
+          "value": "8406 0598 4237"
+        }
+      ]
+    },
+    {
+      "id": "c109",
+      "category": "mixed",
+      "text": "KYC form — Name: Arjun Nair, Email: meera.joshi@gmail.com, Mobile: +91 9655467554, PAN: CYJPF9523U, Aadhaar: 6535 8674 5728.",
+      "pii": [
+        {
+          "type": "EMAIL",
+          "value": "meera.joshi@gmail.com"
+        },
+        {
+          "type": "PHONE",
+          "value": "+91 9655467554"
+        },
+        {
+          "type": "PAN",
+          "value": "CYJPF9523U"
+        },
+        {
+          "type": "AADHAAR",
+          "value": "6535 8674 5728"
+        }
+      ]
+    },
+    {
+      "id": "c110",
+      "category": "mixed",
+      "text": "KYC form — Name: Sneha Patel, Email: kabirmalhotra9@yahoo.co.in, Mobile: +91 7139520930, PAN: WQVPX4159P, Aadhaar: 7418 4662 1024.",
+      "pii": [
+        {
+          "type": "EMAIL",
+          "value": "kabirmalhotra9@yahoo.co.in"
+        },
+        {
+          "type": "PHONE",
+          "value": "+91 7139520930"
+        },
+        {
+          "type": "PAN",
+          "value": "WQVPX4159P"
+        },
+        {
+          "type": "AADHAAR",
+          "value": "7418 4662 1024"
+        }
+      ]
+    },
+    {
+      "id": "c111",
+      "category": "mixed",
+      "text": "KYC form — Name: Rohan Das, Email: priya_sharma+news@outlook.com, Mobile: +91 9380943050, PAN: JBDPP9726C, Aadhaar: 6827 6042 2238.",
+      "pii": [
+        {
+          "type": "EMAIL",
+          "value": "priya_sharma+news@outlook.com"
+        },
+        {
+          "type": "PHONE",
+          "value": "+91 9380943050"
+        },
+        {
+          "type": "PAN",
+          "value": "JBDPP9726C"
+        },
+        {
+          "type": "AADHAAR",
+          "value": "6827 6042 2238"
+        }
+      ]
+    },
+    {
+      "id": "c112",
+      "category": "mixed",
+      "text": "KYC form — Name: Meera Joshi, Email: rverma@example.com, Mobile: +91 8929984274, PAN: NWNPU3114S, Aadhaar: 4780 6488 5042.",
+      "pii": [
+        {
+          "type": "EMAIL",
+          "value": "rverma@example.com"
+        },
+        {
+          "type": "PHONE",
+          "value": "+91 8929984274"
+        },
+        {
+          "type": "PAN",
+          "value": "NWNPU3114S"
+        },
+        {
+          "type": "AADHAAR",
+          "value": "4780 6488 5042"
+        }
+      ]
+    },
+    {
+      "id": "c113",
+      "category": "mixed",
+      "text": "KYC form — Name: Kabir Malhotra, Email: ananya.iyer@company.in, Mobile: +91 6469533439, PAN: UKLPE4189C, Aadhaar: 6892 9863 0290.",
+      "pii": [
+        {
+          "type": "EMAIL",
+          "value": "ananya.iyer@company.in"
+        },
+        {
+          "type": "PHONE",
+          "value": "+91 6469533439"
+        },
+        {
+          "type": "PAN",
+          "value": "UKLPE4189C"
+        },
+        {
+          "type": "AADHAAR",
+          "value": "6892 9863 0290"
+        }
+      ]
+    },
+    {
+      "id": "c115",
+      "category": "hard_positive",
+      "text": "my pan is angpy9750b",
+      "pii": [
+        {
+          "type": "PAN",
+          "value": "angpy9750b"
+        }
+      ],
+      "note": "lower-case PAN is not detected"
+    },
+    {
+      "id": "c116",
+      "category": "hard_positive",
+      "text": "write to priya dot sharma at gmail dot com",
+      "pii": [
+        {
+          "type": "EMAIL",
+          "value": "priya dot sharma at gmail dot com"
+        }
+      ],
+      "note": "obfuscated email"
+    },
+    {
+      "id": "c117",
+      "category": "hard_positive",
+      "text": "call 0091 6014716069",
+      "pii": [
+        {
+          "type": "PHONE",
+          "value": "0091 6014716069"
+        }
+      ],
+      "note": "0091 international prefix"
+    },
+    {
+      "id": "c118",
+      "category": "hard_positive",
+      "text": "Aadhaar 8602.4967.2303",
+      "pii": [
+        {
+          "type": "AADHAAR",
+          "value": "8602.4967.2303"
+        }
+      ],
+      "note": "dot separators"
+    },
+    {
+      "id": "c119",
+      "category": "hard_positive",
+      "text": "Phone (+91) 8529124461",
+      "pii": [
+        {
+          "type": "PHONE",
+          "value": "8529124461"
+        }
+      ],
+      "note": "parenthesised country code: number found, prefix not"
+    },
+    {
+      "id": "c120",
+      "category": "hard_positive",
+      "text": "card 4155  6098  3605  2806",
+      "pii": [
+        {
+          "type": "CARD",
+          "value": "4155  6098  3605  2806"
+        }
+      ],
+      "note": "double spaces"
+    },
+    {
+      "id": "c121",
+      "category": "negative:order_id",
+      "text": "Your order #4692460927689142 has shipped.",
+      "pii": []
+    },
+    {
+      "id": "c122",
+      "category": "negative:order_id",
+      "text": "Order No: 8737674240 is out for delivery",
+      "pii": []
+    },
+    {
+      "id": "c123",
+      "category": "negative:order_id",
+      "text": "Order ID 896281159784 — please keep for reference",
+      "pii": []
+    },
+    {
+      "id": "c124",
+      "category": "negative:invoice",
+      "text": "Invoice INV-7710007151 is due on 15 Jan",
+      "pii": []
+    },
+    {
+      "id": "c125",
+      "category": "negative:invoice",
+      "text": "invoice number 4007828707106067",
+      "pii": []
+    },
+    {
+      "id": "c126",
+      "category": "negative:transaction",
+      "text": "Transaction ID 409041098655 was refunded",
+      "pii": []
+    },
+    {
+      "id": "c127",
+      "category": "negative:transaction",
+      "text": "UTR 444501431234 credited",
+      "pii": []
+    },
+    {
+      "id": "c128",
+      "category": "negative:tracking",
+      "text": "Tracking number: 4146180892827103",
+      "pii": []
+    },
+    {
+      "id": "c129",
+      "category": "negative:tracking",
+      "text": "AWB 9958841198 via Delhivery",
+      "pii": []
+    },
+    {
+      "id": "c130",
+      "category": "negative:booking",
+      "text": "PNR 8093299797 confirmed, coach B2",
+      "pii": []
+    },
+    {
+      "id": "c131",
+      "category": "negative:booking",
+      "text": "Booking ref 733915144267",
+      "pii": []
+    },
+    {
+      "id": "c132",
+      "category": "negative:ticket",
+      "text": "Ticket #6635406453 has been escalated",
+      "pii": []
+    },
+    {
+      "id": "c133",
+      "category": "negative:timestamp",
+      "text": "created_at=1733580000123",
+      "pii": []
+    },
+    {
+      "id": "c134",
+      "category": "negative:timestamp",
+      "text": "expires 1733580000",
+      "pii": []
+    },
+    {
+      "id": "c135",
+      "category": "negative:timestamp",
+      "text": "log file app-202412071530.log rotated",
+      "pii": []
+    },
+    {
+      "id": "c136",
+      "category": "negative:timestamp",
+      "text": "batch 20241207153045 completed",
+      "pii": []
+    },
+    {
+      "id": "c137",
+      "category": "negative:timestamp",
+      "text": "event at 2024-12-07T15:30:45Z",
+      "pii": []
+    },
+    {
+      "id": "c138",
+      "category": "negative:date",
+      "text": "Meeting on 07-12-2024 at 15:30",
+      "pii": []
+    },
+    {
+      "id": "c139",
+      "category": "negative:url",
+      "text": "See https://example.com/products/6426911649?ref=abc",
+      "pii": []
+    },
+    {
+      "id": "c140",
+      "category": "negative:url",
+      "text": "www.shop.in/item/7180191487",
+      "pii": []
+    },
+    {
+      "id": "c141",
+      "category": "negative:url",
+      "text": "https://maps.app/place/280166341910/details",
+      "pii": []
+    },
+    {
+      "id": "c142",
+      "category": "negative:code",
+      "text": "```js\nconst userId = 9683407270;\nconst big = 4768345887734609;\n```",
+      "pii": []
+    },
+    {
+      "id": "c143",
+      "category": "negative:code",
+      "text": "Set `MAX_ID=6676665439` in the config",
+      "pii": []
+    },
+    {
+      "id": "c144",
+      "category": "negative:code",
+      "text": "SELECT * FROM t WHERE id = '877277842293'",
+      "pii": []
+    },
+    {
+      "id": "c145",
+      "category": "negative:price",
+      "text": "It costs ₹9,876,543,210.50 in total",
+      "pii": []
+    },
+    {
+      "id": "c146",
+      "category": "negative:price",
+      "text": "Revenue was $7,654,321,098 last year",
+      "pii": []
+    },
+    {
+      "id": "c147",
+      "category": "negative:decimal",
+      "text": "pi is roughly 3.9876543210",
+      "pii": []
+    },
+    {
+      "id": "c148",
+      "category": "negative:version",
+      "text": "Upgrade to v9.876.543.210",
+      "pii": []
+    },
+    {
+      "id": "c149",
+      "category": "negative:ip",
+      "text": "server 98.76.54.32 responded",
+      "pii": []
+    },
+    {
+      "id": "c150",
+      "category": "negative:short",
+      "text": "I have 3 cats and 98765 points",
+      "pii": []
+    },
+    {
+      "id": "c151",
+      "category": "negative:hex",
+      "text": "commit 9876543210abcdef fixed it",
+      "pii": []
+    },
+    {
+      "id": "c152",
+      "category": "negative:uuid",
+      "text": "request 98765432-1012-3456-7890-123456789012 failed",
+      "pii": []
+    },
+    {
+      "id": "c153",
+      "category": "negative:isbn",
+      "text": "ISBN 9780306406157",
+      "pii": []
+    },
+    {
+      "id": "c154",
+      "category": "negative:imei",
+      "text": "IMEI 356938035643809 blocked",
+      "pii": []
+    },
+    {
+      "id": "c155",
+      "category": "negative:gstin",
+      "text": "GSTIN 27ABCPS1234K1Z5 registered",
+      "pii": []
+    },
+    {
+      "id": "c156",
+      "category": "negative:ifsc",
+      "text": "IFSC HDFC0001234, branch Andheri",
+      "pii": []
+    },
+    {
+      "id": "c157",
+      "category": "negative:vehicle",
+      "text": "Vehicle MH12AB1234 was towed",
+      "pii": []
+    },
+    {
+      "id": "c158",
+      "category": "negative:pincode",
+      "text": "Pincode 560001, Bengaluru",
+      "pii": []
+    },
+    {
+      "id": "c159",
+      "category": "negative:account",
+      "text": "A/c 19570683802 at SBI",
+      "pii": []
+    },
+    {
+      "id": "c160",
+      "category": "negative:math",
+      "text": "Compute 98765 * 43210 and 2345 + 6789",
+      "pii": []
+    },
+    {
+      "id": "c161",
+      "category": "negative:luhn_fail",
+      "text": "card 4973742030422785",
+      "pii": []
+    },
+    {
+      "id": "c162",
+      "category": "negative:bad_checksum",
+      "text": "Aadhaar 987754546251",
+      "pii": []
+    },
+    {
+      "id": "c163",
+      "category": "negative:bad_checksum",
+      "text": "Aadhaar 754283877735",
+      "pii": []
+    },
+    {
+      "id": "c164",
+      "category": "negative:lead_digit",
+      "text": "Aadhaar 100122631764",
+      "pii": []
+    },
+    {
+      "id": "c165",
+      "category": "negative:phone_prefix",
+      "text": "Call 5239265373",
+      "pii": []
+    },
+    {
+      "id": "c166",
+      "category": "negative:phone_long",
+      "text": "Call 99073606322",
+      "pii": []
+    },
+    {
+      "id": "c167",
+      "category": "negative:pan_like",
+      "text": "Code ABCXE1234F is not a PAN (X is not a holder type)",
+      "pii": []
+    },
+    {
+      "id": "c168",
+      "category": "negative:pan_like",
+      "text": "Token XABCPE1234F embedded in a longer string",
+      "pii": []
+    },
+    {
+      "id": "c169",
+      "category": "negative:email_like",
+      "text": "user@localhost is not routable",
+      "pii": []
+    },
+    {
+      "id": "c170",
+      "category": "negative:email_like",
+      "text": "Use the @mention syntax: @priya",
+      "pii": []
+    },
+    {
+      "id": "c171",
+      "category": "negative:serial",
+      "text": "Serial No. 372593933627",
+      "pii": []
+    },
+    {
+      "id": "c172",
+      "category": "negative:sku",
+      "text": "SKU 9411138248 out of stock",
+      "pii": []
+    },
+    {
+      "id": "c173",
+      "category": "negative:otp",
+      "text": "Your OTP is 482913",
+      "pii": []
+    },
+    {
+      "id": "c174",
+      "category": "negative:policy",
+      "text": "Policy number 410939838179 renewed",
+      "pii": []
+    },
+    {
+      "id": "c175",
+      "category": "negative:employee",
+      "text": "Employee ID 7337112018",
+      "pii": []
+    },
+    {
+      "id": "c176",
+      "category": "negative:reading",
+      "text": "Meter reading 9431831618 units",
+      "pii": []
+    },
+    {
+      "id": "c177",
+      "category": "negative:population",
+      "text": "India's population is about 1428627663",
+      "pii": []
+    },
+    {
+      "id": "c178",
+      "category": "negative:sci",
+      "text": "Avogadro is 6.02214076e23",
+      "pii": []
+    },
+    {
+      "id": "c179",
+      "category": "negative:phone_in_text_spaced",
+      "text": "Rooms 6 7 8 9 1 2 3 4 5 6 are free",
+      "pii": []
+    },
+    {
+      "id": "c180",
+      "category": "negative:plain",
+      "text": "How do I reset my password?",
+      "pii": []
+    },
+    {
+      "id": "c181",
+      "category": "negative:plain",
+      "text": "Summarize this article about monsoon rains in Kerala.",
+      "pii": []
+    },
+    {
+      "id": "c182",
+      "category": "negative:plain",
+      "text": "Write a haiku about chai.",
+      "pii": []
+    },
+    {
+      "id": "c183",
+      "category": "negative:plain",
+      "text": "What is 15% of 200?",
+      "pii": []
+    },
+    {
+      "id": "c184",
+      "category": "negative:plain",
+      "text": "Translate \"good morning\" to Hindi.",
+      "pii": []
+    },
+    {
+      "id": "c185",
+      "category": "negative:plain",
+      "text": "Explain the difference between TCP and UDP.",
+      "pii": []
+    }
+  ]
+}

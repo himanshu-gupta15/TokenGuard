@@ -28,6 +28,7 @@ import {
 import { ApiError, errors } from '../errors.js';
 import { asyncHandler } from '../middleware/asyncHandler.js';
 import { requireAdmin } from '../middleware/auth.js';
+import { PII_TYPES } from '../pii/detectors.js';
 import type { ProviderRegistry } from '../providers/registry.js';
 import { formatParam } from '../validation/chatRequest.js';
 
@@ -61,6 +62,8 @@ const tenantJson = (t: Tenant) => ({
   status: t.status,
   monthly_budget_usd: t.monthlyBudgetUsd,
   cache_similarity_threshold: t.cacheSimilarityThreshold,
+  pii_enabled: t.piiEnabled,
+  pii_detectors: t.piiDetectors.map((d) => d.toLowerCase()),
   created_at: t.createdAt.toISOString(),
 });
 const keyJson = (k: ApiKeyRecord) => ({
@@ -112,8 +115,15 @@ const tenantPatchBody = z
     status: z.enum(['active', 'disabled']).optional(),
     monthly_budget_usd: usd.nullable().optional(),
     cache_similarity_threshold: z.number().min(0).max(1).nullable().optional(),
+    pii_enabled: z.boolean().nullable().optional(),
+    // null or [] = the gateway default (PII_DETECTORS).
+    pii_detectors: z
+      .array(z.string().transform((s) => s.toUpperCase()).pipe(z.enum(PII_TYPES)))
+      .max(PII_TYPES.length)
+      .nullable()
+      .optional(),
   })
-  .refine(atLeastOne, 'set at least one of status, monthly_budget_usd, cache_similarity_threshold');
+  .refine(atLeastOne, 'set at least one of status, monthly_budget_usd, cache_similarity_threshold, pii_enabled, pii_detectors');
 const keyLimitsBody = z
   .object({ rpm_limit: limit.nullable().optional(), tpm_limit: limit.nullable().optional(), monthly_budget_usd: usd.nullable().optional() })
   .refine(atLeastOne, 'set at least one of rpm_limit, tpm_limit, monthly_budget_usd');
@@ -201,6 +211,8 @@ export function adminRouter(deps: AdminDeps): Router {
       const settings: Partial<TenantSettings> = {};
       if (body.monthly_budget_usd !== undefined) settings.monthlyBudgetUsd = body.monthly_budget_usd;
       if (body.cache_similarity_threshold !== undefined) settings.cacheSimilarityThreshold = body.cache_similarity_threshold;
+      if (body.pii_enabled !== undefined) settings.piiEnabled = body.pii_enabled;
+      if (body.pii_detectors !== undefined) settings.piiDetectors = [...new Set(body.pii_detectors ?? [])];
       if (tenant && Object.keys(settings).length > 0) tenant = await deps.store.updateTenantSettings(id, settings);
       if (!tenant) throw notFound('tenant');
       // Cached entries carry the tenant status and budget, so any change drops all of the tenant's keys.

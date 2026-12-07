@@ -1,0 +1,92 @@
+{
+  "generatedAt": "2026-12-07T03:02:00.859Z",
+  "cases": 184,
+  "overall": {
+    "tp": 145,
+    "fp": 1,
+    "fn": 4,
+    "precision": 0.9931506849315068,
+    "recall": 0.9731543624161074,
+    "f1": 0.983050847457627
+  },
+  "byType": {
+    "EMAIL": {
+      "tp": 34,
+      "fp": 0,
+      "fn": 1,
+      "precision": 1,
+      "recall": 0.9714285714285714,
+      "f1": 0.9855072463768115
+    },
+    "PHONE": {
+      "tp": 37,
+      "fp": 1,
+      "fn": 0,
+      "precision": 0.9736842105263158,
+      "recall": 1,
+      "f1": 0.9866666666666666
+    },
+    "AADHAAR": {
+      "tp": 30,
+      "fp": 0,
+      "fn": 1,
+      "precision": 1,
+      "recall": 0.967741935483871,
+      "f1": 0.9836065573770492
+    },
+    "PAN": {
+      "tp": 26,
+      "fp": 0,
+      "fn": 1,
+      "precision": 1,
+      "recall": 0.9629629629629629,
+      "f1": 0.9811320754716981
+    },
+    "CARD": {
+      "tp": 18,
+      "fp": 0,
+      "fn": 1,
+      "precision": 1,
+      "recall": 0.9473684210526315,
+      "f1": 0.972972972972973
+    }
+  },
+  "falsePositives": [
+    {
+      "id": "c176",
+      "category": "negative:reading",
+      "type": "PHONE",
+      "value": "9431831618"
+    }
+  ],
+  "falseNegatives": [
+    {
+      "id": "c115",
+      "category": "hard_positive",
+      "type": "PAN",
+      "value": "angpy9750b",
+      "note": "lower-case PAN is not detected"
+    },
+    {
+      "id": "c116",
+      "category": "hard_positive",
+      "type": "EMAIL",
+      "value": "priya dot sharma at gmail dot com",
+      "note": "obfuscated email"
+    },
+    {
+      "id": "c118",
+      "category": "hard_positive",
+      "type": "AADHAAR",
+      "value": "8602.4967.2303",
+      "note": "dot separators"
+    },
+    {
+      "id": "c120",
+      "category": "hard_positive",
+      "type": "CARD",
+      "value": "4155  6098  3605  2806",
+      "note": "double spaces"
+    }
+  ]
+}

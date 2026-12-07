@@ -37,6 +37,10 @@ import type { StreamRegistry } from '../lifecycle.js';
 import type { Adapters, ProviderRegistry } from '../providers/registry.js';
 import { ProviderError, type ChatChunk, type ChatCompletion, type ChatStream, type ProviderTarget } from '../providers/types.js';
 import type { CircuitBreaker } from '../reliability/circuitBreaker.js';
+import { piiTypesFor, redactChatRequest, restoreCompletion } from '../pii/chat.js';
+import type { PiiType } from '../pii/detectors.js';
+import { PiiSession } from '../pii/session.js';
+import { ChunkRestorer } from '../pii/streamRestorer.js';
 import { FallbackError, runWithFallback, type FallbackSuccess, type RouteLog } from '../reliability/fallback.js';
 import type { RetryPolicy } from '../reliability/retry.js';
 import { GatewayTimeout, timeoutController } from '../reliability/timeouts.js';
@@ -67,6 +71,9 @@ export interface ChatDeps {
   streams?: StreamRegistry;
   accounting: ChatAccounting;
   cache: CacheService;
+  pii: { enabled: boolean; detectors: readonly PiiType[] };
+  /** DEBUG_LOG_PROMPTS: log the (redacted) messages at debug level. */
+  logPrompts?: boolean;
 }
 
 export interface ChatAccounting {
@@ -104,6 +111,8 @@ class Outcome {
   ttftMs: number | null = null;
   ticket: Ticket | null = null;
   cache: CacheLookup | null = null;
+  /** This request's PII mapping (counts go to the usage event; the mapping never does). */
+  pii: PiiSession | null = null;
   /** What the provider answered, kept only to decide whether (and what) to cache. */
   answer = { content: '', finishReason: null as string | null, model: '', choices: 0, toolCalls: false };
   /** Time spent waiting on providers and on the client; the rest is gateway overhead. */
@@ -150,11 +159,14 @@ class Outcome {
 
   /**
    * The answer as a cache entry, or null if it must not be cached: errors, empty answers,
-   * finish_reason other than stop, several choices or tool calls.
+   * finish_reason other than stop, several choices or tool calls. With PII handling on, also
+   * answers in which the detectors still find PII (a value the model produced itself rather
+   * than a placeholder): cached, it would be served to other users of the tenant.
    */
   cacheEntry(): CacheEntry | null {
     const a = this.answer;
     if (!this.provider || !this.upstreamModel || a.finishReason !== 'stop' || a.choices !== 1 || a.toolCalls || a.content.trim() === '') return null;
+    if (this.pii?.containsPii(a.content)) return null;
     const promptTokens = this.usage?.prompt_tokens ?? this.promptEstimate;
     const completionTokens = this.usage?.completion_tokens ?? countTextTokens(a.content);
     return {
@@ -221,6 +233,7 @@ class Outcome {
         costUsd: microsToUsd(cost),
         costSavedUsd: microsToUsd(saved),
         cache: this.cache?.status ?? null,
+        piiCounts: this.pii?.counts ?? {},
         priceMissing,
         ttftMs: this.ttftMs,
         latencyMs,
@@ -256,7 +269,7 @@ class Outcome {
       retries: this.retries,
       fallback: this.fallback,
       stream: this.stream,
-      pii_counts: {},
+      pii_counts: this.pii?.countsForUsage() ?? {},
     });
   }
 }
@@ -332,7 +345,14 @@ export function chatRouter(deps: ChatDeps): Router {
     requireApiKey(deps.authenticator),
     asyncHandler(async (req, res) => {
       const auth = getAuth(req);
-      const request = parseChatRequest(req.body);
+      const parsed = parseChatRequest(req.body);
+
+      // PII: everything after this line (cache, providers, logs) sees only placeholders.
+      const pii = new PiiSession(
+        piiTypesFor({ tenantEnabled: auth.tenantPiiEnabled, tenantDetectors: auth.tenantPiiDetectors, defaultEnabled: deps.pii.enabled, defaultDetectors: deps.pii.detectors }),
+      );
+      const request = redactChatRequest(parsed, pii);
+      if (deps.logPrompts) req.log.debug({ messages: request.messages }, 'chat request (PII-redacted)');
 
       if (request.model === 'auto') {
         throw new ApiError(400, "Cost routing (model: 'auto') is not available yet.", 'invalid_request_error', 'auto_routing_not_available', 'model');
@@ -364,6 +384,7 @@ export function chatRouter(deps: ChatDeps): Router {
       const shutdown = new AbortController();
       const signal = AbortSignal.any([clientGone.signal, deadline.controller.signal, shutdown.signal]);
       const outcome = new Outcome(req, auth, model.id, request.stream === true, needs.promptTokens, deps.accounting);
+      outcome.pii = pii;
       const run = <T>(attempt: (target: ProviderTarget, signal: AbortSignal) => Promise<T>) =>
         runWithFallback({
           modelId: model.id,
@@ -408,12 +429,13 @@ export function chatRouter(deps: ChatDeps): Router {
         res.setHeader('x-tokenguard-cache', lookup.status);
         if (lookup.similarity !== undefined) res.setHeader('x-tokenguard-cache-similarity', lookup.similarity.toFixed(4));
         if (lookup.entry) {
-          await serveFromCache(res, request, lookup.entry, outcome);
+          // The cache holds redacted text: restore it with this request's values.
+          await serveFromCache(res, request, { ...lookup.entry, content: pii.restore(lookup.entry.content) }, outcome);
           return;
         }
         try {
           if (request.stream === true) await streamCompletion(req, res, request, run, outcome, clientGone.signal, shutdown);
-          else await completion(res, request, run, outcome);
+          else await completion(res, request, run, outcome, pii);
         } finally {
           // Store a cacheable answer and release the single-flight lock, after the response.
           void deps.cache.complete(lookup, outcome.finished ? outcome.cacheEntry() : null);
@@ -456,7 +478,7 @@ export function chatRouter(deps: ChatDeps): Router {
 
   type Runner = <T>(attempt: (target: ProviderTarget, signal: AbortSignal) => Promise<T>) => Promise<FallbackSuccess<T>>;
 
-  async function completion(res: Response, request: ChatRequest, run: Runner, outcome: Outcome): Promise<void> {
+  async function completion(res: Response, request: ChatRequest, run: Runner, outcome: Outcome, pii: PiiSession): Promise<void> {
     let result: FallbackSuccess<{ body: ChatCompletion; droppedParams: string[] }>;
     try {
       result = await outcome.external(run(async (target, signal) => {
@@ -487,7 +509,7 @@ export function chatRouter(deps: ChatDeps): Router {
     if (body.usage) outcome.usage = body.usage;
     else outcome.completionText = body.choices.map((c) => c.message.content ?? '').join('');
     if (droppedParams.length > 0) res.req.log.info({ provider: result.target.provider, droppedParams }, 'params dropped for provider');
-    res.set(resultHeaders(result, droppedParams)).json(body);
+    res.set(resultHeaders(result, droppedParams)).json(pii.active ? restoreCompletion(body, pii) : body);
     await outcome.finish('ok');
   }
 
@@ -586,6 +608,12 @@ export function chatRouter(deps: ChatDeps): Router {
     writer.commit(resultHeaders(result, stream.droppedParams));
 
     let chunk: ChatChunk = result.value.first;
+    // Placeholders can be split across chunks: the restorer holds back possible prefixes.
+    const restorer = outcome.pii?.active ? new ChunkRestorer(outcome.pii) : null;
+    const releaseHeld = async () => {
+      const held = restorer?.flush({ id: chunk.id, object: chunk.object, created: chunk.created, model: chunk.model });
+      if (held) await outcome.external(writer.data(held));
+    };
     try {
       for (;;) {
         if (chunk.usage) outcome.usage = chunk.usage;
@@ -599,12 +627,13 @@ export function chatRouter(deps: ChatDeps): Router {
         }
         if (out) {
           outcome.firstToken();
-          await outcome.external(writer.data(out));
+          await outcome.external(writer.data(restorer ? restorer.transform(out) : out));
         }
         const next = await outcome.external(nextChunk(stream, timeouts.idleMs, controller));
         if (next.done) break;
         chunk = next.value;
       }
+      await releaseHeld();
       await outcome.external(writer.done());
       await outcome.finish('ok');
     } catch (raw) {
@@ -617,6 +646,7 @@ export function chatRouter(deps: ChatDeps): Router {
       if (shutdown.aborted) {
         req.log.info({ provider: result.target.provider }, 'server shutting down; stream ended with an error event');
         await outcome.finish('server_shutdown', 'server_shutting_down');
+        await releaseHeld().catch(() => undefined);
         await writer.fail(shuttingDown());
         return;
       }
@@ -625,6 +655,7 @@ export function chatRouter(deps: ChatDeps): Router {
       req.log.warn({ provider: raw.provider, kind: raw.kind, status: raw.status, timeoutPhase: raw.timeoutPhase }, 'provider failed mid-stream');
       const apiError = midStreamError(raw);
       await outcome.finish('upstream_failed_midstream', apiError.code);
+      await releaseHeld().catch(() => undefined);
       await writer.fail(apiError);
     } finally {
       writer.stopHeartbeat();

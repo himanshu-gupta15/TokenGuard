@@ -30,6 +30,8 @@ const toTenant = (row: TenantRow): Tenant => ({
   status: row.status === 'ACTIVE' ? 'active' : 'disabled',
   monthlyBudgetUsd: toNumber(row.monthlyBudgetUsd),
   cacheSimilarityThreshold: row.cacheSimilarityThreshold,
+  piiEnabled: row.piiEnabled,
+  piiDetectors: row.piiDetectors,
   createdAt: row.createdAt,
 });
 
@@ -152,7 +154,7 @@ export class PrismaStore implements Store {
   async findKeyByHash(keyHash: string): Promise<KeyWithTenant | null> {
     const row = await this.prisma.apiKey.findUnique({
       where: { keyHash },
-      include: { tenant: { select: { status: true, monthlyBudgetUsd: true, cacheSimilarityThreshold: true } } },
+      include: { tenant: { select: { status: true, monthlyBudgetUsd: true, cacheSimilarityThreshold: true, piiEnabled: true, piiDetectors: true } } },
     });
     if (!row) return null;
     return {
@@ -160,6 +162,8 @@ export class PrismaStore implements Store {
       tenantStatus: row.tenant.status === 'ACTIVE' ? 'active' : 'disabled',
       tenantBudgetUsd: toNumber(row.tenant.monthlyBudgetUsd),
       tenantCacheThreshold: row.tenant.cacheSimilarityThreshold,
+      tenantPiiEnabled: row.tenant.piiEnabled,
+      tenantPiiDetectors: row.tenant.piiDetectors,
     };
   }
 

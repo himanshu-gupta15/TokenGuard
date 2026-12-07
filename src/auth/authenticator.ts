@@ -18,6 +18,8 @@ export interface AuthContext {
   tenantBudgetUsd: number | null;
   /** Semantic cache threshold; null = gateway default. */
   tenantCacheThreshold: number | null;
+  tenantPiiEnabled: boolean | null;
+  tenantPiiDetectors: string[];
 }
 
 export interface KeyLookup {
@@ -64,6 +66,8 @@ export function toCachedKey(record: KeyWithTenant): CachedKey {
     keyBudgetUsd: record.monthlyBudgetUsd,
     tenantBudgetUsd: record.tenantBudgetUsd,
     tenantCacheThreshold: record.tenantCacheThreshold,
+    tenantPiiEnabled: record.tenantPiiEnabled,
+    tenantPiiDetectors: record.tenantPiiDetectors,
   };
 }
 
@@ -130,6 +134,8 @@ export class Authenticator {
       keyBudgetUsd: entry.keyBudgetUsd,
       tenantBudgetUsd: entry.tenantBudgetUsd,
       tenantCacheThreshold: entry.tenantCacheThreshold,
+      tenantPiiEnabled: entry.tenantPiiEnabled,
+      tenantPiiDetectors: entry.tenantPiiDetectors,
     };
   }
 

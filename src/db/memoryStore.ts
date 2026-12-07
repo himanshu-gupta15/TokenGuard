@@ -38,7 +38,7 @@ export class MemoryStore implements Store {
 
   async createTenant(name: string): Promise<Tenant> {
     this.check();
-    const tenant: Tenant = { id: randomUUID(), name, status: 'active', monthlyBudgetUsd: null, cacheSimilarityThreshold: null, createdAt: new Date() };
+    const tenant: Tenant = { id: randomUUID(), name, status: 'active', monthlyBudgetUsd: null, cacheSimilarityThreshold: null, piiEnabled: null, piiDetectors: [], createdAt: new Date() };
     this.tenants.set(tenant.id, tenant);
     return { ...tenant };
   }
@@ -69,6 +69,8 @@ export class MemoryStore implements Store {
     if (!t) return null;
     if (patch.monthlyBudgetUsd !== undefined) t.monthlyBudgetUsd = patch.monthlyBudgetUsd;
     if (patch.cacheSimilarityThreshold !== undefined) t.cacheSimilarityThreshold = patch.cacheSimilarityThreshold;
+    if (patch.piiEnabled !== undefined) t.piiEnabled = patch.piiEnabled;
+    if (patch.piiDetectors !== undefined) t.piiDetectors = [...patch.piiDetectors];
     return { ...t };
   }
 
@@ -110,6 +112,8 @@ export class MemoryStore implements Store {
     const tenant = this.tenants.get(k.tenantId);
     return { ...k, tenantStatus: tenant?.status ?? 'disabled', tenantBudgetUsd: tenant?.monthlyBudgetUsd ?? null,
       tenantCacheThreshold: tenant?.cacheSimilarityThreshold ?? null,
+      tenantPiiEnabled: tenant?.piiEnabled ?? null,
+      tenantPiiDetectors: [...(tenant?.piiDetectors ?? [])],
     };
   }
 

@@ -2,7 +2,7 @@
 
 Open-source, OpenAI-compatible LLM gateway: point the official OpenAI SDK at TokenGuard by changing only `baseURL` and `apiKey`, and get caching, PII redaction, cost-aware routing, retries/fallbacks, rate limits and usage analytics.
 
-> **Status: Phase 3 (limits & accounting).** `POST /v1/chat/completions` (streaming and non-streaming) and `GET /v1/models` work with the OpenAI SDK, against OpenAI, Groq, OpenRouter, Gemini and the mock provider, with retries, fallback chains, a circuit breaker, capability checks, per-key rate limits, monthly budgets, a pricing table and usage events in ClickHouse. Caching arrives in Phase 4.
+> **Status: Phase 5 (PII redaction).** `POST /v1/chat/completions` (streaming and non-streaming), `POST /v1/embeddings` and `GET /v1/models` work with the OpenAI SDK, against OpenAI, Groq, OpenRouter, Gemini and the mock provider, with retries, fallback chains, a circuit breaker, capability checks, per-key rate limits, monthly budgets, a pricing table, usage events in ClickHouse, an exact + semantic cache, and PII redaction with restoration. Cost-aware routing (`model: "auto"`) arrives in Phase 6.
 
 ## Quick start
 
@@ -132,6 +132,27 @@ curl -X PATCH localhost:8080/admin/tenants/$TENANT_ID -H "Authorization: Bearer 
 curl -X DELETE localhost:8080/admin/tenants/$TENANT_ID/cache -H "Authorization: Bearer $ADMIN_TOKEN"
 ```
 
+## PII redaction
+
+Before a request leaves the gateway, personal data is replaced with placeholders such as `[[PII_EMAIL_1]]`; the provider only ever sees the placeholders, and the real values are put back in the response.
+
+| Detector | Finds | Validation |
+| --- | --- | --- |
+| `aadhaar` | 12 digits, optionally `4-4-4` with spaces or hyphens, first digit 2–9 | Verhoeff checksum |
+| `pan` | `ABCPE1234F` | 4th character is a valid holder type (P, C, H, F, A, T, B, L, J, G) |
+| `phone` | Indian mobile numbers, optional `+91` / `0091` / `91` / `0`, spaces or hyphens | 10 digits starting 6–9 |
+| `email` | standard addresses | |
+| `card` | 13–19 digits, optionally grouped | Luhn checksum and a known card-network prefix |
+
+- **Where**: every message (including earlier turns and the system prompt), tool-call arguments, tool results, the `user` field, and `/v1/embeddings` inputs.
+- **Consistent**: the same value gets the same placeholder everywhere in the request, even written differently (`+91 98765 43210` and `9876543210`).
+- **Not PII**: numbers next to id words (order, invoice, transaction, tracking, PNR, ...), timestamps, numbers inside URLs and code blocks, and numbers glued to letters or other digits are left alone.
+- **Restored**: in JSON responses, streams (a placeholder split across chunks is held back until it completes), tool-call arguments, and cached answers. Models that rewrite placeholders (`[[pii_email_1]]`, `PII EMAIL 1`, `[PII-EMAIL-1]`) are handled; unknown placeholders are left as they are.
+- **Private**: the mapping exists only in the request's memory. It is never logged, cached or written to ClickHouse; usage events get counts by type only (`pii_counts`). The cache stores the redacted text, and answers in which the model itself wrote PII are not cached.
+- **Configurable**: `PII_ENABLED` and `PII_DETECTORS` for the gateway; per tenant with `PATCH /admin/tenants/{id} {"pii_enabled": false}` or `{"pii_detectors": ["email", "pan"]}` (`null` / `[]` = the gateway default).
+
+Measured on the labeled set in `bench/pii-eval.json` (184 cases: 119 with PII, 59 tricky non-PII numbers such as order ids, timestamps and URLs, 6 plain sentences; `npm run bench:pii`): **precision 99.3%, recall 97.3%**. The set was written together with the detectors, so expect lower numbers on real traffic; the misses are listed under Known limitations.
+
 ## Embeddings
 
 `POST /v1/embeddings` works like OpenAI's (`input` as a string, up to 2048 strings, or token arrays; `encoding_format` float or base64; `dimensions`), through any model whose routes point at an embedding model, for example `{"id": "text-embedding-3-small", "routes": [{"provider": "openai", "upstream_model": "text-embedding-3-small", ...}]}`. It gets the same auth, fallbacks, rate limits, budgets and usage events as chat. Gemini embedding models are translated automatically (text input only).
@@ -144,7 +165,7 @@ All `/admin/*` routes take `Authorization: Bearer $ADMIN_TOKEN` (gateway API key
 | --- | --- |
 | `POST /admin/tenants` `{name}` | Create a tenant |
 | `GET /admin/tenants/{id}` | Read a tenant |
-| `PATCH /admin/tenants/{id}` `{status?: active\|disabled, monthly_budget_usd?, cache_similarity_threshold?}` | Enable/disable, set the monthly budget or the semantic cache threshold (0–1, `null` = default); all of the tenant's cached keys are dropped immediately |
+| `PATCH /admin/tenants/{id}` `{status?: active\|disabled, monthly_budget_usd?, cache_similarity_threshold?, pii_enabled?, pii_detectors?}` | Enable/disable, set the monthly budget, the semantic cache threshold (0–1) or PII redaction (`null` = gateway default); all of the tenant's cached keys are dropped immediately |
 | `GET /admin/tenants/{id}/spend` | This month's spend and budget for the tenant and each key |
 | `DELETE /admin/tenants/{id}/cache` | Purge the tenant's cached answers (Redis and Qdrant); 503 `cache_unavailable` if a cache backend is down |
 | `POST /admin/tenants/{id}/keys` `{name, allowed_models?, expires_at?, rpm_limit?, tpm_limit?, monthly_budget_usd?}` | Create an API key; the plaintext `key` is returned once |
@@ -188,7 +209,8 @@ Model ids containing `/` (OpenRouter style) work everywhere: `GET /v1/models/met
 | `npm run dev` | Run with reload (tsx) |
 | `npm run build` / `npm start` | Compile to `dist/` / run compiled server |
 | `npm test` | Unit + integration tests (vitest, no real providers or datastores needed) |
-| `npm run test:db` | Same contract tests against real Postgres, Redis and ClickHouse. Needs `TEST_DATABASE_URL` (name ending in `_test`), `TEST_REDIS_URL` (non-zero DB) and `TEST_CLICKHOUSE_URL` (e.g. `http://tokenguard:tokenguard@localhost:8123/tokenguard_test`) |
+| `npm run test:db` | Same contract tests against real Postgres, Redis, ClickHouse and Qdrant. Needs `TEST_DATABASE_URL` (name ending in `_test`), `TEST_REDIS_URL` (non-zero DB), `TEST_CLICKHOUSE_URL` (e.g. `http://tokenguard:tokenguard@localhost:8123/tokenguard_test`) and `TEST_QDRANT_URL` (e.g. `http://localhost:6333`; tests use their own `tokenguard_test_cache_*` collections) |
+| `npm run bench:pii` | PII detection precision/recall on `bench/pii-eval.json`; writes `bench/results/pii-eval.json` |
 | `npm run db:migrate` / `npm run db:seed` | Apply migrations / create or update the dev tenant, key, models and reference prices (idempotent: re-running creates nothing twice, keeps the existing key and never overrides a price) |
 | `npm run lint` / `npm run typecheck` | ESLint / `tsc --noEmit` |
 | `npm run mock` | Start the mock provider (`MOCK_PORT`, default 9090) |
@@ -229,8 +251,11 @@ An OpenAI-compatible fake used by tests and benchmarks. Control it per request w
 | `split_sse` / `split_seed` | `false` / `42` | Re-cut the SSE byte stream at random (seeded) positions |
 | `omit_usage` | `false` | Leave out `usage` |
 | `finish_reason` | `stop` | Finish reason to report |
+| `echo` | `false` | Reply with the last user message (like a model repeating PII placeholders) |
+| `chunk_chars` / `chunk_seed` | – / `7` | Stream in random chunks of 1..`chunk_chars` characters instead of words |
+| `tool_call` | – | `{name, arguments}`: reply with this tool call (`finish_reason: tool_calls`); streamed arguments are chunked |
 
-It also serves `GET /v1/models`, deterministic `POST /v1/embeddings`, and Gemini `generateContent` / `streamGenerateContent` endpoints controlled by the model name (`...-error-<status>`, `...-malformed`, `...-blocked`, `...-midstream-fail`).
+It also serves `GET /v1/models`, deterministic `POST /v1/embeddings` (`encoding_format: base64` supported), and Gemini `generateContent` / `streamGenerateContent` / `embedContent` / `batchEmbedContents` endpoints controlled by the model name (`...-error-<status>`, `...-malformed`, `...-blocked`, `...-midstream-fail`).
 
 ## Graceful shutdown
 
@@ -249,7 +274,11 @@ On SIGTERM/SIGINT: mark draining, stop accepting connections, let in-flight requ
 - **A crash loses in-memory usage events.** Up to one flush interval of events (more while ClickHouse is down) lives only in process memory; graceful shutdown writes or spills them, a crash does not. A crash also leaves that request's budget reservation in the counter (over-counting, never under) until the counter expires.
 - **The entity guard relies on capital letters.** Names written in lower case ("who founded apple" vs "who founded microsoft") are not recognized as entities, so only the similarity threshold separates them. Keep the threshold high (0.95 default) for tenants whose users type in lower case.
 - **The semantic cache can miss good paraphrases.** The guard rejects a candidate when numbers, dates, names or negation differ in any way, including harmless differences ("in 2024" added to a question). This is deliberate: a miss costs one provider call, a wrong hit returns a wrong answer.
-- **Qdrant stores the prompt text and the answer** of every cached request (to run the guard and serve hits). Until PII redaction (Phase 5) is enabled, this includes whatever personal data users send.
+- **Qdrant stores the (redacted) prompt text and the answer** of every cached request, to run the guard and serve hits. Personal data the detectors do not recognize (names, addresses, other ID types) is stored as written; tenants with PII redaction switched off store everything as written.
+- **PII detection covers five Indian / common formats only**: Aadhaar, PAN, Indian mobile numbers, email and payment cards. Names, addresses, passport, voter-ID, bank account and non-Indian phone numbers are not detected. Known misses: lower-case PAN, obfuscated emails (`name at domain dot com`), Aadhaar with dot separators, cards with double spaces. Known false positive: a bare 10-digit number starting 6–9 with no context (`Meter reading 9431831618`) is treated as a phone number.
+- **Redaction can change answers.** The model sees `[[PII_PHONE_1]]` instead of the number, so questions about the value itself ("which circle is this number from?") cannot be answered.
+- **A redacted cache key is shared by everyone in a tenant.** "Write a welcome note for a@x.com" and "... for b@y.com" are the same cached request (each user gets their own value restored). This is intended, but it means a cached answer depends only on the redacted text.
+- **Token-array inputs to `/v1/embeddings` are not inspected** for PII (they cannot be read as text).
 - **A purge does not stop requests already in flight.** A request that started before `DELETE /admin/tenants/:id/cache` can store its answer just after the purge.
 - **Waiters on a slow answer give up after `CACHE_LOCK_WAIT_MS`.** If the first of many identical requests takes longer than that (a long generation), the others call the provider themselves.
 - **Admin changes to models, provider keys and prices take up to 30 seconds to reach other instances** (`REGISTRY_CACHE_TTL_MS`). The instance that handled the admin call applies them at once. API-key revocation and tenant disabling are immediate everywhere (they go through Redis).

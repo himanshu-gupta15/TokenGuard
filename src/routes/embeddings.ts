@@ -20,6 +20,9 @@ import { ApiError } from '../errors.js';
 import type { CircuitBreaker } from '../reliability/circuitBreaker.js';
 import { asyncHandler } from '../middleware/asyncHandler.js';
 import { getAuth, requireApiKey } from '../middleware/auth.js';
+import { piiTypesFor } from '../pii/chat.js';
+import type { PiiType } from '../pii/detectors.js';
+import { PiiSession } from '../pii/session.js';
 import { postJson } from '../providers/http.js';
 import type { ProviderRegistry } from '../providers/registry.js';
 import { ProviderError, type ProviderTarget } from '../providers/types.js';
@@ -38,6 +41,7 @@ export interface EmbeddingsDeps {
   timeouts: { attemptMs: number; requestMs: number };
   random?: () => number;
   accounting: ChatAccounting;
+  pii: { enabled: boolean; detectors: readonly PiiType[] };
 }
 
 interface EmbeddingsResult {
@@ -56,6 +60,15 @@ export function floatsToBase64(values: number[]): string {
   const buf = Buffer.alloc(values.length * 4);
   values.forEach((v, i) => buf.writeFloatLE(v, i * 4));
   return buf.toString('base64');
+}
+
+/** Redacts text inputs (token arrays cannot be inspected and pass as they are). */
+function redactEmbeddingsRequest(request: EmbeddingsRequest, pii: PiiSession): EmbeddingsRequest {
+  const texts = textInputs(request);
+  if (!pii.active || !texts) return request;
+  pii.reserve(texts);
+  const redacted = texts.map((t) => pii.redact(t));
+  return { ...request, input: typeof request.input === 'string' ? (redacted[0] ?? '') : redacted };
 }
 
 function estimateTokens(request: EmbeddingsRequest): number {
@@ -116,7 +129,12 @@ export function embeddingsRouter(deps: EmbeddingsDeps): Router {
     requireApiKey(deps.authenticator),
     asyncHandler(async (req, res) => {
       const auth = getAuth(req);
-      const request = parseEmbeddingsRequest(req.body);
+      // PII is redacted here too: no raw value goes to the embedding provider. The vectors are
+      // of the redacted text, and nothing needs restoring in the response.
+      const pii = new PiiSession(
+        piiTypesFor({ tenantEnabled: auth.tenantPiiEnabled, tenantDetectors: auth.tenantPiiDetectors, defaultEnabled: deps.pii.enabled, defaultDetectors: deps.pii.detectors }),
+      );
+      const request = redactEmbeddingsRequest(parseEmbeddingsRequest(req.body), pii);
       const model = await deps.registry.getModel(request.model);
       if (!model) throw modelErrors.notFound(request.model);
       if (!isModelAllowed(auth.allowedModels, model.id)) throw modelErrors.notAllowed(model.id);
@@ -133,7 +151,7 @@ export function embeddingsRouter(deps: EmbeddingsDeps): Router {
       let externalMs = 0;
       const record = async (status: UsageStatus, errorCode: string | null, run?: FallbackSuccess<EmbeddingsResult>) => {
         try {
-          await recordUsage(req, auth, model.id, started, externalMs, status, errorCode, ticket, run, estimate, deps);
+          await recordUsage(req, auth, model.id, started, externalMs, status, errorCode, ticket, run, estimate, deps, pii);
         } catch (err) {
           req.log.error({ error: err instanceof Error ? err.message : String(err) }, 'usage accounting failed');
         }
@@ -215,6 +233,7 @@ async function recordUsage(
   run: FallbackSuccess<EmbeddingsResult> | undefined,
   estimate: number,
   deps: EmbeddingsDeps,
+  pii: PiiSession,
 ): Promise<void> {
   const latencyMs = Date.now() - started;
   const target = run?.target;
@@ -258,6 +277,6 @@ async function recordUsage(
     retries: run?.retries ?? 0,
     fallback: (run?.position ?? 0) > 0,
     stream: false,
-    pii_counts: {},
+    pii_counts: pii.countsForUsage(),
   });
 }

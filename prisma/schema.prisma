@@ -25,6 +25,10 @@ model Tenant {
   monthlyBudgetUsd         Decimal?             @db.Decimal(14, 6)
   /// Semantic cache hit threshold (cosine similarity, 0-1). NULL = CACHE_SIMILARITY_THRESHOLD.
   cacheSimilarityThreshold Float?
+  /// PII redaction switch. NULL = PII_ENABLED.
+  piiEnabled               Boolean?
+  /// PII detectors (EMAIL, PHONE, AADHAAR, PAN, CARD). Empty = PII_DETECTORS.
+  piiDetectors             String[]             @default([])
   createdAt                DateTime             @default(now())
   updatedAt                DateTime             @updatedAt
   apiKeys                  ApiKey[]

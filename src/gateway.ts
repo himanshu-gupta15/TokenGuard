@@ -62,6 +62,9 @@ export type GatewayConfig = Pick<
   | 'USAGE_BUFFER_MAX'
   | 'USAGE_SPILL_MAX'
   | 'CACHE_ENABLED'
+  | 'PII_ENABLED'
+  | 'PII_DETECTORS'
+  | 'DEBUG_LOG_PROMPTS'
   | 'CACHE_TTL_SECONDS'
   | 'CACHE_MAX_ENTRIES_PER_TENANT'
   | 'CACHE_MAX_TEMPERATURE'
@@ -232,6 +235,8 @@ export function createGateway(config: GatewayConfig, store: Store, keyCache: Key
       streams: options.streams,
       accounting: { admission, prices, usage },
       cache,
+      pii: { enabled: config.PII_ENABLED, detectors: config.PII_DETECTORS },
+      logPrompts: config.DEBUG_LOG_PROMPTS,
     }),
     embeddingsRouter({
       authenticator,
@@ -247,6 +252,7 @@ export function createGateway(config: GatewayConfig, store: Store, keyCache: Key
       timeouts: { attemptMs: config.PROVIDER_TIMEOUT_MS, requestMs: config.REQUEST_TIMEOUT_MS },
       random: options.random,
       accounting: { admission, prices, usage },
+      pii: { enabled: config.PII_ENABLED, detectors: config.PII_DETECTORS },
     }),
     modelsRouter({ authenticator, registry }),
     adminRouter({

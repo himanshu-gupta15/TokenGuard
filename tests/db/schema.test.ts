@@ -109,3 +109,21 @@ describe('model_routes migration', () => {
     }
   });
 });
+
+describe('Tenant settings constraints (migration SQL)', () => {
+  const store = new PrismaStore(prisma);
+  beforeEach(resetDatabases);
+
+  it('pii detectors: only known names; empty and NULL switch mean the gateway defaults', async () => {
+    const t = await store.createTenant('t');
+    expect(await store.getTenant(t.id)).toMatchObject({ piiEnabled: null, piiDetectors: [] });
+    await expect(pool.query(`UPDATE "Tenant" SET "piiDetectors" = ARRAY['EMAIL','SSN'] WHERE id = $1`, [t.id])).rejects.toThrow(/Tenant_piiDetectors_known/);
+    await pool.query(`UPDATE "Tenant" SET "piiDetectors" = ARRAY['EMAIL','CARD'], "piiEnabled" = false WHERE id = $1`, [t.id]);
+    expect(await store.getTenant(t.id)).toMatchObject({ piiEnabled: false, piiDetectors: ['EMAIL', 'CARD'] });
+  });
+
+  it('cache similarity threshold must be within 0..1', async () => {
+    const t = await store.createTenant('t');
+    await expect(pool.query(`UPDATE "Tenant" SET "cacheSimilarityThreshold" = 1.5 WHERE id = $1`, [t.id])).rejects.toThrow(/Tenant_cacheSimilarityThreshold_range/);
+  });
+});

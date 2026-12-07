@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PII_TYPES } from './pii/detectors.js';
 
 /** Parses sizes like "2mb", "512kb", "100" (bytes) into a byte count. */
 export function parseByteSize(value: string): number | null {
@@ -141,6 +142,15 @@ const envSchema = z.object({
   EMBEDDING_TIMEOUT_MS: positiveMs(2_000),
   QDRANT_COLLECTION: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, 'must be letters, digits, _ or -').default('tokenguard_cache'),
   QDRANT_TIMEOUT_MS: positiveMs(1_000),
+
+  /** PII redaction before requests leave the gateway (per tenant: PATCH /admin/tenants/:id). */
+  PII_ENABLED: z.stringbool().default(true),
+  /** Comma-separated: email, phone, aadhaar, pan, card. */
+  PII_DETECTORS: z
+    .string()
+    .default('email,phone,aadhaar,pan,card')
+    .transform((s) => [...new Set(s.split(',').map((d) => d.trim().toUpperCase()).filter(Boolean))])
+    .pipe(z.array(z.enum(PII_TYPES))),
 
   // --- Usage pipeline (ClickHouse) ---
   USAGE_FLUSH_INTERVAL_MS: positiveMs(1_000),

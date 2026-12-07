@@ -17,11 +17,15 @@ export interface Tenant {
   monthlyBudgetUsd: number | null;
   /** Semantic cache hit threshold; null = CACHE_SIMILARITY_THRESHOLD. */
   cacheSimilarityThreshold: number | null;
+  /** null = the gateway default (PII_ENABLED). */
+  piiEnabled: boolean | null;
+  /** Upper-case detector names; empty = the gateway default (PII_DETECTORS). */
+  piiDetectors: string[];
   createdAt: Date;
 }
 
 /** Tenant settings an admin can change (null = gateway default). */
-export type TenantSettings = Pick<Tenant, 'monthlyBudgetUsd' | 'cacheSimilarityThreshold'>;
+export type TenantSettings = Pick<Tenant, 'monthlyBudgetUsd' | 'cacheSimilarityThreshold' | 'piiEnabled' | 'piiDetectors'>;
 
 export interface ApiKeyRecord {
   id: string;
@@ -45,6 +49,8 @@ export interface KeyWithTenant extends ApiKeyRecord {
   tenantStatus: TenantStatus;
   tenantBudgetUsd: number | null;
   tenantCacheThreshold: number | null;
+  tenantPiiEnabled: boolean | null;
+  tenantPiiDetectors: string[];
 }
 
 export interface KeyLimits {

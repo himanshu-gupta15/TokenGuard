@@ -49,7 +49,8 @@ export function defineStoreContract(name: string, setup: () => Promise<Store>) {
       expect(t.monthlyBudgetUsd).toBeNull();
       expect(await store.updateTenantSettings(t.id, { monthlyBudgetUsd: 99.123456 })).toMatchObject({ monthlyBudgetUsd: 99.123456, cacheSimilarityThreshold: null });
       // Only the given fields change.
-      expect(await store.updateTenantSettings(t.id, { cacheSimilarityThreshold: 0.9 })).toMatchObject({ monthlyBudgetUsd: 99.123456, cacheSimilarityThreshold: 0.9 });
+      expect(await store.updateTenantSettings(t.id, { cacheSimilarityThreshold: 0.9 })).toMatchObject({ monthlyBudgetUsd: 99.123456, cacheSimilarityThreshold: 0.9, piiEnabled: null, piiDetectors: [] });
+      expect(await store.updateTenantSettings(t.id, { piiEnabled: true, piiDetectors: ['EMAIL', 'PAN'] })).toMatchObject({ cacheSimilarityThreshold: 0.9, piiEnabled: true, piiDetectors: ['EMAIL', 'PAN'] });
       expect(await store.updateTenantSettings('00000000-0000-4000-8000-000000000000', { monthlyBudgetUsd: 1 })).toBeNull();
       const key = generateApiKey();
       const created = await store.createApiKey({ tenantId: t.id, name: 'k', prefix: key.prefix, keyHash: key.hash, allowedModels: [], expiresAt: null, rpmLimit: 5 });
@@ -61,7 +62,7 @@ export function defineStoreContract(name: string, setup: () => Promise<Store>) {
       });
       expect(await store.updateApiKeyLimits(created.id, { rpmLimit: null })).toMatchObject({ rpmLimit: null, tpmLimit: 1000 });
       expect(await store.updateApiKeyLimits('00000000-0000-4000-8000-000000000000', { rpmLimit: 1 })).toBeNull();
-      expect(await store.findKeyByHash(key.hash)).toMatchObject({ tpmLimit: 1000, monthlyBudgetUsd: 2.5, tenantBudgetUsd: 99.123456, tenantCacheThreshold: 0.9 });
+      expect(await store.findKeyByHash(key.hash)).toMatchObject({ tpmLimit: 1000, monthlyBudgetUsd: 2.5, tenantBudgetUsd: 99.123456, tenantCacheThreshold: 0.9, tenantPiiEnabled: true, tenantPiiDetectors: ['EMAIL', 'PAN'] });
     });
 
     it('appends model prices, rejects a duplicate effective date, and lists them in order', async () => {

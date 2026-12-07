@@ -30,6 +30,8 @@ export const cachedKeySchema = z.object({
   keyBudgetUsd: z.number().nullable(),
   tenantBudgetUsd: z.number().nullable(),
   tenantCacheThreshold: z.number().nullable(),
+  tenantPiiEnabled: z.boolean().nullable(),
+  tenantPiiDetectors: z.array(z.string()),
 });
 export type CachedKey = z.infer<typeof cachedKeySchema>;
 

@@ -113,6 +113,30 @@ describe('gateway with the Redis + Qdrant cache', () => {
     expect((await ask('purge me')).headers['x-tokenguard-cache']).toBe('miss');
   });
 
+  it('PII: Redis and Qdrant only ever hold the redacted text; a hit is restored per request', async () => {
+    const send = (email: string) =>
+      request(gw.app)
+        .post('/v1/chat/completions')
+        .set('Authorization', `Bearer ${gw.apiKey}`)
+        .send({ model: 'mock-small', messages: [{ role: 'user', content: `Draft a reply to ${email} about the refund` }], mock: { echo: true } });
+    const first = await send('priya.sharma@example.com');
+    expect(first.body.choices[0].message.content).toContain('priya.sharma@example.com');
+    await stored();
+    const keys = await redis.keys(`tg:cache:{${gw.tenantId}}:e:*`);
+    const values = await Promise.all(keys.map((k) => redis.get(k)));
+    const scroll = await fetch(new URL(`/collections/${TEST_QDRANT_COLLECTION}_64/points/scroll`, qdrantUrl), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ limit: 100, with_payload: true }),
+    });
+    const stored_ = JSON.stringify(values) + JSON.stringify(await scroll.json());
+    expect(stored_).toContain('[[PII_EMAIL_1]]');
+    expect(stored_).not.toContain('priya.sharma@example.com');
+    const second = await send('rahul@example.org');
+    expect(second.headers['x-tokenguard-cache']).toBe('hit-exact');
+    expect(second.body.choices[0].message.content).toBe('Draft a reply to rahul@example.org about the refund');
+  });
+
   it('fails open when Qdrant is unreachable: requests still succeed and exact caching keeps working', async () => {
     gw = await buildGateway({ mockUrl: mock.url, env: { EMBEDDING_PROVIDER: 'mock' }, cache: { exact: new RedisExactCache(redis), vectors: qdrant('http://127.0.0.1:1') } });
     const first = await ask('Qdrant is down');
