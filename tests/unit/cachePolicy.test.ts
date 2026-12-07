@@ -131,6 +131,15 @@ describe('number / entity guard', () => {
     hit('Who founded Microsoft?', 'Who was the founder of Microsoft?');
   });
 
+  it('conversion direction: reversed units, currencies or languages are a miss; reordered paraphrases still hit', () => {
+    miss('Convert USD to INR', 'Convert INR to USD');
+    miss('What is 100 Fahrenheit in Celsius?', 'What is 100 Celsius in Fahrenheit?');
+    miss('Translate this from English to Hindi: thank you', 'Translate this from Hindi to English: thank you');
+    expect(factsMatch('Convert USD to INR', 'Convert INR to USD').reason).toBe('direction');
+    hit('Convert 50 km to miles', 'How many miles is 50 km?');
+    hit('Convert USD to INR', 'Please convert USD to INR');
+  });
+
   it('dates and times: a different day, month or weekday is a miss', () => {
     miss('What is the weather tomorrow?', 'What is the weather today?');
     miss('Holidays in March', 'Holidays in April');

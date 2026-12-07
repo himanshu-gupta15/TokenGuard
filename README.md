@@ -2,7 +2,84 @@
 
 Open-source, OpenAI-compatible LLM gateway: point the official OpenAI SDK at TokenGuard by changing only `baseURL` and `apiKey`, and get caching, PII redaction, cost-aware routing, retries/fallbacks, rate limits and usage analytics.
 
-> **Status: Phase 6 (cost-aware routing).** `POST /v1/chat/completions` (streaming and non-streaming), `POST /v1/embeddings` and `GET /v1/models` work with the OpenAI SDK, against OpenAI, Groq, OpenRouter, Gemini and the mock provider, with retries, fallback chains, a circuit breaker, capability checks, per-key rate limits, monthly budgets, a pricing table, usage events in ClickHouse, an exact + semantic cache, PII redaction with restoration, and cost-aware routing (`model: "auto"`). The dashboard and benchmarks arrive in Phase 7.
+> **Status: all phases (0–7) built.** Everything below is implemented and tested: `npm test` runs the suite in memory, and `npm run test:db` runs it against real Postgres, Redis, ClickHouse and Qdrant. Benchmark numbers come from runs on one laptop and are reproducible with the `bench:*` scripts.
+
+## Features
+
+- **Drop-in OpenAI API**: `POST /v1/chat/completions` (streaming and non-streaming, tools, vision, JSON mode), `POST /v1/embeddings` and `GET /v1/models`. It works with the official OpenAI SDK by changing `baseURL` and `apiKey`.
+- **Providers**: OpenAI, Groq, OpenRouter and Gemini (translated to and from its own format), plus a configurable mock provider for tests and benchmarks.
+- **Reliability**:
+  - retries with jittered backoff that honour `Retry-After`;
+  - per-model fallback chains and a circuit breaker per credential;
+  - connect, first-token, idle and whole-request timeouts;
+  - SSE heartbeats, backpressure, and client-disconnect handling;
+  - graceful shutdown.
+- **Limits and accounting**:
+  - per-key RPM/TPM limits (atomic Redis Lua);
+  - monthly budgets per key and per tenant;
+  - an append-only price table;
+  - usage events written asynchronously in batches to ClickHouse, with a memory buffer and Redis spill.
+- **Caching**:
+  - per-tenant exact cache (Redis) and semantic cache (Qdrant);
+  - a number, date, entity, negation and direction guard on semantic hits;
+  - single-flight for identical concurrent requests;
+  - streamed replay of cached answers;
+  - fails open on every backend error.
+- **PII redaction**:
+  - detects email, Indian mobile numbers, Aadhaar (Verhoeff), PAN and payment cards (Luhn and IIN);
+  - redacts before the cache and the provider, including tool calls;
+  - restores values in the answer, also when a placeholder is split across stream chunks.
+- **Cost-aware routing**: `model: "auto"` picks a cheap, standard or strong tier from the prompt. It moves up a tier for context and capability needs, and moves to another tier on outages.
+- **Operations**:
+  - an admin API for tenants, keys, limits, prices, models, provider keys and cache purges;
+  - a **dashboard** (`/dashboard`) and `GET /admin/stats`;
+  - structured logs with request IDs and no prompts or keys;
+  - `/health` and `/ready`, Docker Compose, and CI.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    client["Client<br/>(OpenAI SDK)"] -->|"Bearer tg_live_…"| api
+
+    subgraph gw["TokenGuard (Node.js, stateless; run N replicas)"]
+        api["Express API<br/>request id · body limit · helmet"] --> auth["Auth<br/>key hash → tenant"]
+        auth --> admit["Admission<br/>RPM/TPM · budgets"]
+        admit --> pii["PII redaction"]
+        pii --> route["Routing<br/>explicit model or auto tier"]
+        route --> cache{"Cache<br/>exact → semantic + guard"}
+        cache -->|hit| restore["Restore PII<br/>JSON or SSE replay"]
+        cache -->|miss| runner["Fallback runner<br/>retries · circuit breaker · timeouts"]
+        runner --> adapters["Provider adapters<br/>OpenAI-style · Gemini"]
+        adapters --> restore
+        restore --> usage["Usage buffer<br/>batches · spill"]
+        dash["/dashboard + /admin/*"]
+    end
+
+    adapters <--> providers["OpenAI · Groq · OpenRouter · Gemini · mock"]
+    auth <-.->|"key cache"| redis[("Redis")]
+    admit <-.->|"Lua counters"| redis
+    cache <-.->|"exact entries · locks"| redis
+    cache <-.->|"vectors + guard text"| qdrant[("Qdrant")]
+    auth <-.->|"tenants · keys"| pg[("Postgres")]
+    route <-.->|"models · prices · credentials"| pg
+    usage -.->|"usage_events"| ch[("ClickHouse")]
+    usage -.->|"spill when ClickHouse is down"| redis
+    dash -.->|"stats queries"| ch
+```
+
+A chat request flows as follows:
+1. Authenticate the key and enforce its tenant's status.
+2. Check rate limits and reserve budget.
+3. Redact PII in every message and tool call.
+4. Pick the model, or the tier for `auto`.
+5. Look up the cache: the exact key first, then the semantic neighbours with the guard. Identical concurrent requests wait for one leader.
+6. On a miss, run the fallback chain with retries, the circuit breaker, timeouts and capability checks.
+7. Restore PII in the answer, which is streamed or JSON.
+8. Store the answer in the cache if it is cacheable and contains no PII.
+9. Queue a usage event; it is written to ClickHouse in batches.
+
+Postgres holds configuration. Redis holds hot state (key cache, counters, exact cache, locks, spill). Qdrant holds semantic cache vectors. ClickHouse holds analytics. Only Postgres is needed for correctness: if Redis, Qdrant or ClickHouse is down, the gateway keeps serving, and each fail-open behaviour is documented below.
 
 ## Quick start
 
@@ -179,6 +256,30 @@ Measured with `npm run bench:routing` (reference prices: llama-3.1-8b $0.05/$0.0
 
 Both sets were written by the same author as the classifier (the held-out set after tuning, never used for it), so they are cleaner than real traffic: treat these as upper bounds. Perfect routing on the same prompts would save 31.9%: most of the cost is in the prompts that really need the strong model.
 
+## Dashboard
+
+Open `http://localhost:8080/dashboard` and enter the admin token. The page is static (HTML, CSS and one script, under helmet's default CSP with no inline script). It keeps the token in `sessionStorage` only, so the token is gone when the tab closes, and it reads `GET /admin/stats`. It shows the following for all tenants or one, over the last hour, day, week or 30 days:
+- requests and error rate (rejected requests counted separately);
+- cache hit rate (exact and semantic);
+- cost, and cost saved by the cache;
+- latency and gateway overhead p50/p95/p99;
+- requests over time;
+- per-provider error rates;
+- top models by cost;
+- the auto-routing tier mix;
+- PII redactions by type.
+
+```bash
+curl "localhost:8080/admin/stats?from=2026-12-01T00:00:00Z&to=2026-12-08T00:00:00Z&tenant_id=$TENANT" -H "Authorization: Bearer $ADMIN_TOKEN"
+```
+
+`from` and `to` take ISO 8601 times or Unix milliseconds. The default window is the last 24 h, and the maximum is 92 days; the timeline bucket is chosen from the window. The definitions are:
+- **errors**: provider/gateway failures (`error`, `upstream_failed_midstream`, `server_shutdown`). Rate-limit and budget rejections are `rejected`, and client cancellations are neither.
+- **cache hit rate**: hits ÷ requests that consulted the cache.
+- **percentiles**: exact nearest-rank, over successful requests.
+
+If ClickHouse is down the endpoint returns `503 stats_unavailable`, never partial numbers.
+
 ## Embeddings
 
 `POST /v1/embeddings` works like OpenAI's (`input` as a string, up to 2048 strings, or token arrays; `encoding_format` float or base64; `dimensions`), through any model whose routes point at an embedding model, for example `{"id": "text-embedding-3-small", "routes": [{"provider": "openai", "upstream_model": "text-embedding-3-small", ...}]}`. It gets the same auth, fallbacks, rate limits, budgets and usage events as chat. Gemini embedding models are translated automatically (text input only).
@@ -192,6 +293,7 @@ All `/admin/*` routes take `Authorization: Bearer $ADMIN_TOKEN` (gateway API key
 | `POST /admin/tenants` `{name}` | Create a tenant |
 | `GET /admin/tenants/{id}` | Read a tenant |
 | `PATCH /admin/tenants/{id}` `{status?: active\|disabled, monthly_budget_usd?, cache_similarity_threshold?, pii_enabled?, pii_detectors?}` | Enable/disable, set the monthly budget, the semantic cache threshold (0–1) or PII redaction (`null` = gateway default); all of the tenant's cached keys are dropped immediately |
+| `GET /admin/stats?from=&to=&tenant_id=` | Dashboard numbers for a window (see Dashboard); 503 `stats_unavailable` if ClickHouse is down |
 | `GET /admin/tenants/{id}/spend` | This month's spend and budget for the tenant and each key |
 | `DELETE /admin/tenants/{id}/cache` | Purge the tenant's cached answers (Redis and Qdrant); 503 `cache_unavailable` if a cache backend is down |
 | `POST /admin/tenants/{id}/keys` `{name, allowed_models?, expires_at?, rpm_limit?, tpm_limit?, monthly_budget_usd?}` | Create an API key; the plaintext `key` is returned once |
@@ -236,6 +338,9 @@ Model ids containing `/` (OpenRouter style) work everywhere: `GET /v1/models/met
 | `npm run build` / `npm start` | Compile to `dist/` / run compiled server |
 | `npm test` | Unit + integration tests (vitest, no real providers or datastores needed) |
 | `npm run test:db` | Same contract tests against real Postgres, Redis, ClickHouse and Qdrant. Needs `TEST_DATABASE_URL` (name ending in `_test`), `TEST_REDIS_URL` (non-zero DB), `TEST_CLICKHOUSE_URL` (e.g. `http://tokenguard:tokenguard@localhost:8123/tokenguard_test`) and `TEST_QDRANT_URL` (e.g. `http://localhost:6333`; tests use their own `tokenguard_test_cache_*` collections) |
+| `npm run bench:overhead` | Gateway overhead at 50/200/500 concurrent requests (built gateway + mock + real datastores, each in its own process); writes `bench/results/overhead.json`. Needs the `BENCH_*` variables (see Benchmarks) |
+| `npm run bench:cache` | Cache hit rate and cost saved on a Zipf query stream with paraphrases and one-off questions; writes `bench/results/cache-eval.<embedder>.json` |
+| `npm run bench:semantic` | Semantic cache false-positive rate on `bench/semantic-pairs.json`, with and without the guard, at thresholds 0.80–0.99; writes `bench/results/semantic-eval.<embedder>.json` |
 | `npm run bench:routing` | Routing accuracy and estimated cost saved vs. always-strong on `bench/routing-eval.json` + `bench/routing-heldout.json`; writes `bench/results/routing-eval.json` |
 | `npm run bench:pii` | PII detection precision/recall on `bench/pii-eval.json`; writes `bench/results/pii-eval.json` |
 | `npm run db:migrate` / `npm run db:seed` | Apply migrations / create or update the dev tenant, key, models and reference prices (idempotent: re-running creates nothing twice, keeps the existing key and never overrides a price) |
@@ -288,7 +393,72 @@ It also serves `GET /v1/models`, deterministic `POST /v1/embeddings` (`encoding_
 
 On SIGTERM/SIGINT: mark draining, stop accepting connections, let in-flight requests and streams finish (up to `SHUTDOWN_TIMEOUT_MS`). Streams still open after that get a final SSE error event (`server_shutting_down`) and `data: [DONE]` before their connection closes, and their upstream requests are aborted; a stream still waiting for its first token gets a JSON 503 instead. Then provider connections close, buffered usage events are written to ClickHouse (or spilled to Redis if it does not answer), and the datastore connections close (ClickHouse, Redis, Postgres).
 
+## Benchmarks
+
+All runs were on one laptop: Apple M4 (10 cores, 16 GB), Node 26, and the datastores in Docker on the same machine. Raw results are in [bench/results/](bench/results/). To reproduce them, start the docker compose datastores and set `BENCH_DATABASE_URL` (database name ending `_bench`; it is created if missing), `BENCH_REDIS_URL` (a non-zero DB; it is flushed), `BENCH_CLICKHOUSE_URL` (database ending `_bench`) and `BENCH_QDRANT_URL`. Then run the scripts below.
+
+### Gateway overhead (`npm run bench:overhead`)
+
+Setup:
+- The production build runs as one Node process with real Postgres, Redis and ClickHouse.
+- Cache is off; PII redaction and accounting are on.
+- The mock provider runs in its own process with 50 ms latency.
+- The load generator keeps exactly N requests in flight.
+
+Two measurements:
+- **gateway overhead**: the gateway's own `gateway_overhead_ms` (request time minus time waiting on the provider);
+- **added latency seen by the client**: latency through the gateway minus latency calling the mock directly at the same concurrency.
+
+| Concurrent | Requests | Throughput | Overhead p50 / p95 / p99 | Client-side added p50 / p95 / p99 |
+| --- | --- | --- | --- | --- |
+| 50 | 4,000 | 831 req/s | 1 / 3 / 5 ms | 7.0 / 11.6 / 20.4 ms |
+| 200 | 4,000 | 2,857 req/s | 2 / 8 / 10 ms | 17.2 / 25.7 / 40.0 ms |
+| 500 | 10,000 | 4,640 req/s | 8 / 20 / 27 ms | 55.0 / 71.0 / 72.5 ms |
+
+All 18,000 requests succeeded. At 500 concurrent requests one Node process is CPU-bound at about 4.6k req/s: requests then queue in the event loop before the gateway's clock starts, which is why the client-side number grows faster than `gateway_overhead_ms`. For more throughput, run more replicas (the gateway is stateless).
+
+### Cache hit rate and cost saved (`npm run bench:cache`)
+
+The query stream has 2,000 requests through the real gateway (Redis exact cache, Qdrant semantic cache):
+- 60% come from 149 popular intents (Zipf popularity) asked in one or two phrasings;
+- 40% are one-off questions (order numbers, ticket ids).
+
+The mock echoes the question, so every hit is checked against the intent it was asked for.
+
+| Embedder | Hit rate | Exact | Semantic | Wrong hits | Cost saved |
+| --- | --- | --- | --- | --- | --- |
+| mock (bag of words) | 52.7% | 52.7% | 0.0% | 0 | 50.3% |
+
+The exact cache reaches its ceiling: 52.7% of requests repeat an earlier phrasing. A perfect semantic cache could reach 53.9% on this stream. The semantic share has **not been measured with a real embedding model yet**: run `BENCH_EMBEDDER=gemini GEMINI_API_KEY=… npm run bench:cache` (or `openai`) to fill that row.
+
+### Semantic cache false positives (`npm run bench:semantic`)
+
+The test set has 60 hand-made "similar but different" pairs (numbers, dates, entities, negation, comparison, direction, topic, unit) and 40 true paraphrase pairs. It is scored with the gateway's own embedding text and guard.
+- **The guard alone, independent of the embedder:** it blocks 45 of the 60 different pairs. That covers every pair that differs in numbers, dates, named entities or negation, and the reversed conversions ("USD to INR" vs "INR to USD"). It wrongly blocks 2 of the 40 paraphrase pairs.
+- **The 15 pairs the guard lets through:** these are left to the similarity threshold. They differ in topic ("reset password" vs "change username"), in some comparisons ("cheapest" vs "fastest") and in a few other ways.
+- **False-positive and paraphrase-hit rates by threshold:** these need a real embedding model and have not been measured yet. The mock run (0% false positives with the guard at 0.95, and also 0% paraphrase hits) only checks the wiring. Run `BENCH_EMBEDDER=gemini GEMINI_API_KEY=… npm run bench:semantic` for the real sweep (0.80–0.99, with and without the guard).
+
+### PII detection (`npm run bench:pii`)
+
+There are 184 labelled cases, including 59 tricky non-PII numbers (order ids, timestamps, invalid checksums, numbers in code and URLs). Results: **precision 99.3%, recall 97.3%** (145 true positives, 1 false positive, 4 misses; see Known limitations).
+
+### Routing (`npm run bench:routing`)
+
+| Set | Prompts | Accuracy | Under-routed | Cost saved vs. always strong |
+| --- | --- | --- | --- | --- |
+| Tuning | 125 | 97.6% | 1 | 30.0% |
+| Held-out | 45 | 100% | 0 | 31.0% |
+| All | 170 | 98.2% | 1 | 30.3% |
+
+Prices: Llama 3.1 8B (cheap), GPT-4o mini (standard) and GPT-4o (strong). Perfect routing would save 31.9%. Both sets were written by the classifier's author, so treat these as upper bounds.
+
 ## Known limitations
+
+- **One process tops out at about 4.6k req/s** on a laptop (see Benchmarks). Past that, latency grows from event-loop queueing. Run several replicas behind a load balancer; nothing in the gateway is per-instance except the circuit breaker state.
+- **`gateway_overhead_ms` does not include event-loop queueing.** The clock starts when Express hands over the request. Under CPU saturation the client sees more delay than the dashboard's overhead percentiles show.
+- **Dashboard percentiles are exact.** ClickHouse `quantilesExact` holds the latencies of the whole window in memory, which is fine for millions of rows. For much larger windows, switch to `quantilesTDigest`.
+- **The dashboard has one admin token, with no users or roles.** Anyone with the token sees every tenant. Serve it over HTTPS only.
+- **The semantic cache benchmarks have only been run with the mock embedder.** The guard and exact-cache numbers are real; semantic hit and false-positive rates need a real embedding key (see Benchmarks).
 
 - **A slow first token sends headers early.** If the first chunk takes longer than `STREAM_HEARTBEAT_MS` (15 s), a heartbeat sends the response headers before the provider is known. The `x-tokenguard-*` result headers are then missing, and a failure before the first chunk arrives as an SSE error event instead of a JSON error with a 5xx status. Fallback still works in that window.
 - **Circuit breaker state is per gateway instance.** Each instance learns about a failing provider on its own; with N instances, a provider can see up to N times `CIRCUIT_FAILURE_THRESHOLD` failures before every instance stops calling it.

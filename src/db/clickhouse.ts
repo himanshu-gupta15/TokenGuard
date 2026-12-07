@@ -7,6 +7,7 @@
  */
 import { createClient, type ClickHouseClient } from '@clickhouse/client';
 import type { BudgetScopeKind } from '../accounting/budget.js';
+import { ERROR_STATUSES, fillTimeline, rate, roundUsd, TOP_MODELS, type StatsQuery, type StatsSource, type UsageStats } from '../accounting/stats.js';
 import type { UsageBatch } from '../accounting/usageEvent.js';
 import type { ComponentCheck } from '../routes/health.js';
 
@@ -93,7 +94,7 @@ export interface SpendSource {
 }
 
 /** Writes batches and answers spend queries. Creates the schema lazily on first use. */
-export class ClickHouseUsageStore implements UsageSink, SpendSource {
+export class ClickHouseUsageStore implements UsageSink, SpendSource, StatsSource {
   private schemaReady: Promise<void> | null = null;
 
   constructor(
@@ -133,6 +134,91 @@ export class ClickHouseUsageStore implements UsageSink, SpendSource {
     const usd = Number(rows[0]?.spent ?? '0');
     return Math.max(0, Math.ceil(usd * 1_000_000 - 1e-6));
   }
+
+  async stats(query: StatsQuery): Promise<UsageStats> {
+    await this.ensureSchema();
+    return clickhouseStats(this.client, query);
+  }
+}
+
+/** ClickHouse JSON quotes 64-bit integers and decimals; numbers are read through this. */
+const num = (v: unknown): number => {
+  const n = typeof v === 'number' ? v : Number(v ?? 0);
+  return Number.isFinite(n) ? n : 0;
+};
+
+type Row = Record<string, unknown>;
+
+/** Dashboard queries. Every value is a bound parameter; the WHERE clause is fixed text. */
+export async function clickhouseStats(client: ClickHouseClient, query: StatsQuery): Promise<UsageStats> {
+  const where = `timestamp >= fromUnixTimestamp64Milli({from:Int64}) AND timestamp < fromUnixTimestamp64Milli({to:Int64})
+    AND ({tenant:String} = '' OR tenant_id = {tenant:String})`;
+  const params = { from: query.from, to: query.to, tenant: query.tenantId ?? '', bucket: query.bucketSeconds, errs: [...ERROR_STATUSES] };
+  const isError = 'status IN {errs:Array(String)}';
+  const run = async (sql: string): Promise<Row[]> => {
+    const result = await client.query({ query: sql, query_params: params, format: 'JSONEachRow' });
+    return result.json<Row>();
+  };
+
+  const [totalsRows, providers, tiers, models, pii, timeline] = await Promise.all([
+    run(`SELECT count() AS requests, countIf(${isError}) AS errors, countIf(status = 'rejected') AS rejected,
+           countIf(cache_status IN ('hit-exact', 'hit-semantic', 'miss')) AS lookups,
+           countIf(cache_status = 'hit-exact') AS exact, countIf(cache_status = 'hit-semantic') AS semantic,
+           toString(sum(cost_usd)) AS cost, toString(sum(cost_saved_usd)) AS saved,
+           sum(prompt_tokens) AS prompt_tokens, sum(completion_tokens) AS completion_tokens, countIf(fallback) AS fallbacks,
+           quantilesExactIf(0.5, 0.95, 0.99)(latency_ms, status = 'ok') AS latency,
+           quantilesExactIf(0.5, 0.95, 0.99)(gateway_overhead_ms, status = 'ok') AS overhead
+         FROM usage_events WHERE ${where}`),
+    run(`SELECT provider, count() AS requests, countIf(${isError}) AS errors FROM usage_events
+         WHERE ${where} AND provider != '' GROUP BY provider ORDER BY requests DESC, provider`),
+    run(`SELECT route_tier AS tier, count() AS requests FROM usage_events
+         WHERE ${where} AND route_tier != '' GROUP BY tier ORDER BY requests DESC, tier`),
+    run(`SELECT requested_model AS model, count() AS requests, toString(sum(cost_usd)) AS cost FROM usage_events
+         WHERE ${where} GROUP BY model ORDER BY sum(cost_usd) DESC, requests DESC, model LIMIT ${TOP_MODELS}`),
+    run(`SELECT k AS type, sum(v) AS n FROM usage_events ARRAY JOIN mapKeys(pii_counts) AS k, mapValues(pii_counts) AS v
+         WHERE ${where} GROUP BY k`),
+    run(`SELECT toUnixTimestamp(toStartOfInterval(timestamp, toIntervalSecond({bucket:UInt32}))) * 1000 AS start,
+           count() AS requests, countIf(${isError}) AS errors,
+           countIf(cache_status IN ('hit-exact', 'hit-semantic')) AS hits, toString(sum(cost_usd)) AS cost
+         FROM usage_events WHERE ${where} GROUP BY start ORDER BY start`),
+  ]);
+
+  const t = totalsRows[0] ?? {};
+  const q = (v: unknown) => {
+    const list = Array.isArray(v) ? v.map(num) : [];
+    return { p50: list[0] ?? 0, p95: list[1] ?? 0, p99: list[2] ?? 0 };
+  };
+  const requests = num(t.requests);
+  const errors = num(t.errors);
+  const lookups = num(t.lookups);
+  return {
+    totals: {
+      requests,
+      errors,
+      rejected: num(t.rejected),
+      error_rate: rate(errors, requests),
+      cache_lookups: lookups,
+      cache_hits_exact: num(t.exact),
+      cache_hits_semantic: num(t.semantic),
+      cache_hit_rate: rate(num(t.exact) + num(t.semantic), lookups),
+      cost_usd: roundUsd(num(t.cost)),
+      cost_saved_usd: roundUsd(num(t.saved)),
+      prompt_tokens: num(t.prompt_tokens),
+      completion_tokens: num(t.completion_tokens),
+      fallbacks: num(t.fallbacks),
+    },
+    // With no successful rows ClickHouse returns NaN quantiles; num() turns them into 0.
+    latency_ms: requests > 0 ? q(t.latency) : q(null),
+    overhead_ms: requests > 0 ? q(t.overhead) : q(null),
+    providers: providers.map((r) => ({ provider: String(r.provider), requests: num(r.requests), errors: num(r.errors), error_rate: rate(num(r.errors), num(r.requests)) })),
+    route_tiers: tiers.map((r) => ({ tier: String(r.tier), requests: num(r.requests) })),
+    models: models.map((r) => ({ model: String(r.model), requests: num(r.requests), cost_usd: roundUsd(num(r.cost)) })),
+    pii: Object.fromEntries(pii.map((r) => [String(r.type), num(r.n)])),
+    timeline: fillTimeline(
+      timeline.map((r) => ({ start: num(r.start), requests: num(r.requests), errors: num(r.errors), cache_hits: num(r.hits), cost_usd: roundUsd(num(r.cost)) })),
+      query,
+    ),
+  };
 }
 
 export function clickhouseCheck(client: ClickHouseClient, critical: boolean): ComponentCheck {

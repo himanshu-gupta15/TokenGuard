@@ -9,6 +9,8 @@ import { MemoryStore } from '../../src/db/memoryStore.js';
 import { defineAccountingContract } from '../contract/accounting.contract.js';
 import { defineAuthContract } from '../contract/auth.contract.js';
 import { defineStoreContract } from '../contract/store.contract.js';
+import { MemoryUsageStore } from '../../src/db/memoryUsage.js';
+import { defineStatsContract } from '../contract/stats.contract.js';
 
 defineStoreContract('memory', async () => new MemoryStore());
 
@@ -59,4 +61,10 @@ defineCacheContract('memory', async () => {
       clock += ms;
     },
   };
+});
+
+defineStatsContract('memory', async () => {
+  const store = new MemoryUsageStore();
+  let n = 0;
+  return { source: store, insert: (events) => store.insert({ id: `batch-${++n}`, events }) };
 });

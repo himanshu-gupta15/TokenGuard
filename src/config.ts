@@ -42,6 +42,9 @@ const modelList = z
 const READY_COMPONENTS = ['redis', 'postgres', 'qdrant', 'clickhouse'] as const;
 const price = z.coerce.number().min(0).max(1_000_000);
 
+/** Default semantic cache hit threshold (cosine similarity). */
+export const DEFAULT_SIMILARITY_THRESHOLD = 0.95;
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   HOST: z.string().min(1).default('0.0.0.0'),
@@ -132,7 +135,7 @@ const envSchema = z.object({
   /** Requests with a higher temperature are not cached (absent = cacheable). */
   CACHE_MAX_TEMPERATURE: z.coerce.number().min(0).max(2).default(0.3),
   /** Semantic hit threshold (cosine similarity) for tenants without their own. */
-  CACHE_SIMILARITY_THRESHOLD: z.coerce.number().min(0).max(1).default(0.95),
+  CACHE_SIMILARITY_THRESHOLD: z.coerce.number().min(0).max(1).default(DEFAULT_SIMILARITY_THRESHOLD),
   /** Earlier messages embedded together with the last user message. */
   CACHE_CONTEXT_MESSAGES: z.coerce.number().int().min(0).max(20).default(2),
   /** Single-flight: how long the first request holds the lock, and how long others wait. */

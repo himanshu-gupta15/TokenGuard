@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>TokenGuard dashboard</title>
+  <link rel="stylesheet" href="/dashboard/dashboard.css">
+  <script src="/dashboard/dashboard.js" defer></script>
+</head>
+<body>
+  <main class="viz-root">
+    <header>
+      <h1>TokenGuard</h1>
+      <form id="controls" autocomplete="off">
+        <label>Admin token <input id="token" type="password" required></label>
+        <label>Tenant <input id="tenant" placeholder="all tenants" maxlength="64"></label>
+        <label>Range
+          <select id="range">
+            <option value="3600000">Last hour</option>
+            <option value="86400000" selected>Last 24 hours</option>
+            <option value="604800000">Last 7 days</option>
+            <option value="2592000000">Last 30 days</option>
+          </select>
+        </label>
+        <button type="submit">Load</button>
+        <button type="button" id="forget">Forget token</button>
+      </form>
+    </header>
+    <p id="status" role="status"></p>
+
+    <section id="report" hidden>
+      <div class="tiles">
+        <div class="tile"><span class="label">Requests</span><span class="value" id="t-requests"></span><span class="sub" id="t-tokens"></span></div>
+        <div class="tile"><span class="label">Error rate</span><span class="value" id="t-errors"></span><span class="sub" id="t-errors-sub"></span></div>
+        <div class="tile"><span class="label">Cache hit rate</span><span class="value" id="t-cache"></span><span class="sub" id="t-cache-sub"></span></div>
+        <div class="tile"><span class="label">Cost</span><span class="value" id="t-cost"></span><span class="sub" id="t-saved"></span></div>
+        <div class="tile"><span class="label">Latency p50 / p95 / p99</span><span class="value" id="t-latency"></span><span class="sub">successful requests</span></div>
+        <div class="tile"><span class="label">Gateway overhead p50 / p95 / p99</span><span class="value" id="t-overhead"></span><span class="sub">time not spent waiting on providers</span></div>
+      </div>
+
+      <figure class="chart">
+        <figcaption>Requests per <span id="bucket"></span></figcaption>
+        <div class="plot" id="plot"></div>
+        <div class="tooltip" id="tooltip" hidden></div>
+      </figure>
+
+      <div class="tables">
+        <section><h2>Providers</h2><table><thead><tr><th>Provider</th><th>Requests</th><th>Errors</th><th>Error rate</th></tr></thead><tbody id="providers"></tbody></table></section>
+        <section><h2>Models by cost</h2><table><thead><tr><th>Requested model</th><th>Requests</th><th>Cost</th></tr></thead><tbody id="models"></tbody></table></section>
+        <section><h2>Auto routing tiers</h2><table><thead><tr><th>Tier</th><th>Requests</th><th>Share</th></tr></thead><tbody id="tiers"></tbody></table></section>
+        <section><h2>PII redactions</h2><table><thead><tr><th>Type</th><th>Redactions</th></tr></thead><tbody id="pii"></tbody></table></section>
+      </div>
+
+      <details>
+        <summary>Timeline as a table</summary>
+        <table><thead><tr><th>Bucket start</th><th>Requests</th><th>Errors</th><th>Cache hits</th><th>Cost</th></tr></thead><tbody id="timeline"></tbody></table>
+      </details>
+    </section>
+  </main>
+</body>
+</html>

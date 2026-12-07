@@ -6,6 +6,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { budgetMonth, monthRange, type BudgetStore } from '../accounting/budget.js';
 import { microsToUsd, type PriceBook } from '../accounting/pricing.js';
+import { MAX_RANGE_MS, pickBucketSeconds, type StatsSource } from '../accounting/stats.js';
 import type { KeyCache } from '../auth/keyCache.js';
 import type { CacheService } from '../cache/cacheService.js';
 import { generateApiKey } from '../crypto/apiKeys.js';
@@ -42,6 +43,7 @@ export interface AdminDeps {
   prices: PriceBook;
   budgets: BudgetStore;
   spend: SpendSource | null;
+  stats: StatsSource | null;
   cache: CacheService;
   now?: () => number;
 }
@@ -55,6 +57,28 @@ function parse<T extends z.ZodType>(schema: T, body: unknown): z.infer<T> {
   }
   return result.data;
 }
+
+/** ISO 8601 time or Unix milliseconds. */
+const instant = z
+  .string()
+  .trim()
+  .min(1)
+  .max(40)
+  .transform((v, ctx) => {
+    const ms = /^\d{1,15}$/.test(v) ? Number(v) : Date.parse(v);
+    if (!Number.isFinite(ms)) {
+      ctx.addIssue({ code: 'custom', message: 'expected an ISO 8601 time or Unix milliseconds' });
+      return z.NEVER;
+    }
+    return ms;
+  });
+const statsQuerySchema = z.object({
+  from: instant.optional(),
+  to: instant.optional(),
+  tenant_id: z.string().trim().min(1).max(64).optional(),
+});
+const statsUnavailable = () =>
+  new ApiError(503, 'Usage statistics are unavailable (ClickHouse unreachable). Please retry.', 'service_unavailable_error', 'stats_unavailable');
 
 const tenantJson = (t: Tenant) => ({
   id: t.id,
@@ -312,6 +336,31 @@ export function adminRouter(deps: AdminDeps): Router {
           keys.map(async (k) => ({ id: k.id, prefix: k.prefix, monthly_budget_usd: k.monthlyBudgetUsd, ...(await spent('key', k.id)) })),
         ),
       });
+    }),
+  );
+
+  // Dashboard numbers for a time window, for all tenants or one.
+  router.get(
+    '/admin/stats',
+    asyncHandler(async (req, res) => {
+      const query = parse(statsQuerySchema, req.query);
+      const now = (deps.now ?? Date.now)();
+      const to = query.to ?? now;
+      const from = query.from ?? to - 24 * 3600_000;
+      if (from >= to) throw errors.badRequest("'from' must be before 'to'.", 'invalid_request', 'from');
+      if (to - from > MAX_RANGE_MS) throw errors.badRequest('The time range can be at most 92 days.', 'invalid_request', 'from');
+      const tenantId = query.tenant_id ?? null;
+      if (tenantId !== null && !(await deps.store.getTenant(tenantId))) throw notFound('tenant');
+      if (!deps.stats) throw statsUnavailable();
+      const bucketSeconds = pickBucketSeconds(to - from);
+      let stats;
+      try {
+        stats = await deps.stats.stats({ from, to, tenantId, bucketSeconds });
+      } catch {
+        throw statsUnavailable();
+      }
+      res.set('cache-control', 'no-store');
+      res.json({ from: new Date(from).toISOString(), to: new Date(to).toISOString(), tenant_id: tenantId, bucket_seconds: bucketSeconds, ...stats });
     }),
   );
 

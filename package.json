@@ -23,7 +23,10 @@
     "db:seed": "tsx src/cli/seed.ts",
     "test:db": "vitest run -c vitest.db.config.ts",
     "bench:pii": "tsx bench/pii-eval.ts",
-    "bench:routing": "tsx bench/routing-eval.ts"
+    "bench:routing": "tsx bench/routing-eval.ts",
+    "bench:overhead": "tsx bench/overhead.ts",
+    "bench:cache": "tsx bench/cache-eval.ts",
+    "bench:semantic": "tsx bench/semantic-eval.ts"
   },
   "dependencies": {
     "@clickhouse/client": "^1.25.0",

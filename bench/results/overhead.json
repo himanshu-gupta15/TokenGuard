@@ -1,0 +1,154 @@
+{
+  "generatedAt": "2026-12-07T04:02:32.968Z",
+  "machine": {
+    "cpu": "Apple M4",
+    "cores": 10,
+    "memory_gb": 16,
+    "os": "Darwin 27.2.0",
+    "node": "v26.13.0"
+  },
+  "setup": {
+    "gateway": "dist/server.js, NODE_ENV=production, one process; Postgres, Redis, ClickHouse, Qdrant in docker on the same machine",
+    "provider": "mock provider in its own process, 50 ms latency, non-streaming",
+    "cache": "off",
+    "pii": "on (default detectors)",
+    "note": "load generator, gateway, mock and datastores share one machine"
+  },
+  "results": [
+    {
+      "concurrency": 50,
+      "requests": 4000,
+      "gateway_ok": 4000,
+      "gateway_failed": 0,
+      "gateway_status": {
+        "200": 4000
+      },
+      "throughput_rps": 831,
+      "overhead_ms": {
+        "p50": 1,
+        "p95": 3,
+        "p99": 5,
+        "max": 8,
+        "mean": 1.36
+      },
+      "server_latency_ms": {
+        "p50": 55,
+        "p95": 59,
+        "p99": 61,
+        "max": 63,
+        "mean": 55.03
+      },
+      "client_latency_ms": {
+        "direct": {
+          "p50": 52.95,
+          "p95": 55,
+          "p99": 58.66,
+          "max": 59.63,
+          "mean": 53.02
+        },
+        "gateway": {
+          "p50": 59.99,
+          "p95": 66.63,
+          "p99": 79.08,
+          "max": 83.19,
+          "mean": 59.76
+        }
+      },
+      "client_added_ms": {
+        "p50": 7.04,
+        "p95": 11.63,
+        "p99": 20.42
+      }
+    },
+    {
+      "concurrency": 200,
+      "requests": 4000,
+      "gateway_ok": 4000,
+      "gateway_failed": 0,
+      "gateway_status": {
+        "200": 4000
+      },
+      "throughput_rps": 2857,
+      "overhead_ms": {
+        "p50": 2,
+        "p95": 8,
+        "p99": 10,
+        "max": 12,
+        "mean": 2.61
+      },
+      "server_latency_ms": {
+        "p50": 59,
+        "p95": 67,
+        "p99": 70,
+        "max": 72,
+        "mean": 59.15
+      },
+      "client_latency_ms": {
+        "direct": {
+          "p50": 52.57,
+          "p95": 65.45,
+          "p99": 67.77,
+          "max": 68.19,
+          "mean": 53.61
+        },
+        "gateway": {
+          "p50": 69.8,
+          "p95": 91.12,
+          "p99": 107.73,
+          "max": 112.47,
+          "mean": 68.39
+        }
+      },
+      "client_added_ms": {
+        "p50": 17.23,
+        "p95": 25.67,
+        "p99": 39.96
+      }
+    },
+    {
+      "concurrency": 500,
+      "requests": 10000,
+      "gateway_ok": 10000,
+      "gateway_failed": 0,
+      "gateway_status": {
+        "200": 10000
+      },
+      "throughput_rps": 4640,
+      "overhead_ms": {
+        "p50": 8,
+        "p95": 20,
+        "p99": 27,
+        "max": 31,
+        "mean": 8.64
+      },
+      "server_latency_ms": {
+        "p50": 79,
+        "p95": 93,
+        "p99": 98,
+        "max": 104,
+        "mean": 79.65
+      },
+      "client_latency_ms": {
+        "direct": {
+          "p50": 52.33,
+          "p95": 59.18,
+          "p99": 83.12,
+          "max": 83.33,
+          "mean": 54.27
+        },
+        "gateway": {
+          "p50": 107.3,
+          "p95": 130.19,
+          "p99": 155.64,
+          "max": 167.57,
+          "mean": 106.45
+        }
+      },
+      "client_added_ms": {
+        "p50": 54.97,
+        "p95": 71.01,
+        "p99": 72.52
+      }
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+{
+  "generatedAt": "2026-12-07T04:05:57.821Z",
+  "machine": {
+    "cpu": "Apple M4",
+    "cores": 10,
+    "memory_gb": 16,
+    "os": "Darwin 27.2.0",
+    "node": "v26.13.0"
+  },
+  "embedder": "mock",
+  "wiringOnlySemantic": true,
+  "setup": {
+    "requests": 2000,
+    "intents": 140,
+    "unique_share": 0.4,
+    "zipf_s": 1,
+    "seed": 7,
+    "threshold": "default (0.95)",
+    "temperature": 0
+  },
+  "counts": {
+    "hit-exact": 1054,
+    "hit-semantic": 0,
+    "miss": 946,
+    "other": 0
+  },
+  "hitRate": 0.527,
+  "exactHitRate": 0.527,
+  "semanticHitRate": 0,
+  "ceiling": {
+    "exact": 0.527,
+    "semantic": 0.5389999999999999
+  },
+  "wrongHits": 0,
+  "wrongHitExamples": [],
+  "cost": {
+    "spentUsd": 0.006349999999999996,
+    "savedUsd": 0.006433999999999956,
+    "withoutCacheUsd": 0.012783999999999952,
+    "savedPct": 0.5032853566958683
+  }
+}

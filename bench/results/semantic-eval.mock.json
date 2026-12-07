@@ -1,0 +1,887 @@
+{
+  "generatedAt": "2026-12-07T04:04:32.627Z",
+  "embedder": "mock",
+  "model": "mock-embed (bag of words, 64 dims)",
+  "defaultThreshold": 0.95,
+  "wiringOnly": true,
+  "sweep": [
+    {
+      "threshold": 0.8,
+      "falsePositiveRateNoGuard": 0.8,
+      "falsePositiveRate": 0.18333333333333332,
+      "paraphraseHitRate": 0.25,
+      "paraphraseHitRateNoGuard": 0.275
+    },
+    {
+      "threshold": 0.85,
+      "falsePositiveRateNoGuard": 0.6333333333333333,
+      "falsePositiveRate": 0.15,
+      "paraphraseHitRate": 0.125,
+      "paraphraseHitRateNoGuard": 0.125
+    },
+    {
+      "threshold": 0.9,
+      "falsePositiveRateNoGuard": 0.31666666666666665,
+      "falsePositiveRate": 0.06666666666666667,
+      "paraphraseHitRate": 0.05,
+      "paraphraseHitRateNoGuard": 0.05
+    },
+    {
+      "threshold": 0.92,
+      "falsePositiveRateNoGuard": 0.15,
+      "falsePositiveRate": 0.016666666666666666,
+      "paraphraseHitRate": 0.025,
+      "paraphraseHitRateNoGuard": 0.025
+    },
+    {
+      "threshold": 0.95,
+      "falsePositiveRateNoGuard": 0.03333333333333333,
+      "falsePositiveRate": 0,
+      "paraphraseHitRate": 0,
+      "paraphraseHitRateNoGuard": 0
+    },
+    {
+      "threshold": 0.97,
+      "falsePositiveRateNoGuard": 0.03333333333333333,
+      "falsePositiveRate": 0,
+      "paraphraseHitRate": 0,
+      "paraphraseHitRateNoGuard": 0
+    },
+    {
+      "threshold": 0.99,
+      "falsePositiveRateNoGuard": 0.03333333333333333,
+      "falsePositiveRate": 0,
+      "paraphraseHitRate": 0,
+      "paraphraseHitRateNoGuard": 0
+    }
+  ],
+  "guard": {
+    "differentBlocked": 45,
+    "different": 60,
+    "sameWronglyBlocked": [
+      {
+        "id": "s21",
+        "reason": "entities"
+      },
+      {
+        "id": "s22",
+        "reason": "comparison"
+      }
+    ],
+    "blockedByKind": {
+      "number": "10/10",
+      "date": "8/8",
+      "entity": "12/12",
+      "negation": "6/6",
+      "comparison": "3/6",
+      "direction": "2/3",
+      "topic": "1/10",
+      "unit": "1/2",
+      "audience": "1/1",
+      "format": "0/1",
+      "time": "1/1"
+    }
+  },
+  "pairs": [
+    {
+      "id": "d01",
+      "label": "different",
+      "kind": "number",
+      "similarity": 0.8333,
+      "guard_passes": false,
+      "guard_reason": "numbers"
+    },
+    {
+      "id": "d02",
+      "label": "different",
+      "kind": "number",
+      "similarity": 0.8333,
+      "guard_passes": false,
+      "guard_reason": "numbers"
+    },
+    {
+      "id": "d03",
+      "label": "different",
+      "kind": "number",
+      "similarity": 0.7778,
+      "guard_passes": false,
+      "guard_reason": "numbers"
+    },
+    {
+      "id": "d04",
+      "label": "different",
+      "kind": "number",
+      "similarity": 0.875,
+      "guard_passes": false,
+      "guard_reason": "numbers"
+    },
+    {
+      "id": "d05",
+      "label": "different",
+      "kind": "number",
+      "similarity": 0.8333,
+      "guard_passes": false,
+      "guard_reason": "numbers"
+    },
+    {
+      "id": "d06",
+      "label": "different",
+      "kind": "number",
+      "similarity": 0.9045,
+      "guard_passes": false,
+      "guard_reason": "numbers"
+    },
+    {
+      "id": "d07",
+      "label": "different",
+      "kind": "number",
+      "similarity": 0.9,
+      "guard_passes": false,
+      "guard_reason": "numbers"
+    },
+    {
+      "id": "d08",
+      "label": "different",
+      "kind": "number",
+      "similarity": 0.8571,
+      "guard_passes": false,
+      "guard_reason": "numbers"
+    },
+    {
+      "id": "d09",
+      "label": "different",
+      "kind": "number",
+      "similarity": 0.875,
+      "guard_passes": false,
+      "guard_reason": "numbers"
+    },
+    {
+      "id": "d10",
+      "label": "different",
+      "kind": "number",
+      "similarity": 0.866,
+      "guard_passes": false,
+      "guard_reason": "numbers"
+    },
+    {
+      "id": "d11",
+      "label": "different",
+      "kind": "date",
+      "similarity": 0.8571,
+      "guard_passes": false,
+      "guard_reason": "numbers"
+    },
+    {
+      "id": "d12",
+      "label": "different",
+      "kind": "date",
+      "similarity": 0.7303,
+      "guard_passes": false,
+      "guard_reason": "numbers"
+    },
+    {
+      "id": "d13",
+      "label": "different",
+      "kind": "date",
+      "similarity": 0.9,
+      "guard_passes": false,
+      "guard_reason": "numbers"
+    },
+    {
+      "id": "d14",
+      "label": "different",
+      "kind": "date",
+      "similarity": 0.8889,
+      "guard_passes": false,
+      "guard_reason": "numbers"
+    },
+    {
+      "id": "d15",
+      "label": "different",
+      "kind": "date",
+      "similarity": 0.8889,
+      "guard_passes": false,
+      "guard_reason": "dates"
+    },
+    {
+      "id": "d16",
+      "label": "different",
+      "kind": "date",
+      "similarity": 0.8333,
+      "guard_passes": false,
+      "guard_reason": "numbers"
+    },
+    {
+      "id": "d17",
+      "label": "different",
+      "kind": "date",
+      "similarity": 0.8889,
+      "guard_passes": false,
+      "guard_reason": "numbers"
+    },
+    {
+      "id": "d18",
+      "label": "different",
+      "kind": "date",
+      "similarity": 0.9286,
+      "guard_passes": false,
+      "guard_reason": "numbers"
+    },
+    {
+      "id": "d19",
+      "label": "different",
+      "kind": "entity",
+      "similarity": 0.8571,
+      "guard_passes": false,
+      "guard_reason": "entities"
+    },
+    {
+      "id": "d20",
+      "label": "different",
+      "kind": "entity",
+      "similarity": 0.75,
+      "guard_passes": false,
+      "guard_reason": "entities"
+    },
+    {
+      "id": "d21",
+      "label": "different",
+      "kind": "entity",
+      "similarity": 0.8,
+      "guard_passes": false,
+      "guard_reason": "entities"
+    },
+    {
+      "id": "d22",
+      "label": "different",
+      "kind": "entity",
+      "similarity": 0.9,
+      "guard_passes": false,
+      "guard_reason": "entities"
+    },
+    {
+      "id": "d23",
+      "label": "different",
+      "kind": "entity",
+      "similarity": 0.75,
+      "guard_passes": false,
+      "guard_reason": "entities"
+    },
+    {
+      "id": "d24",
+      "label": "different",
+      "kind": "entity",
+      "similarity": 0.9258,
+      "guard_passes": false,
+      "guard_reason": "entities"
+    },
+    {
+      "id": "d25",
+      "label": "different",
+      "kind": "entity",
+      "similarity": 0.8889,
+      "guard_passes": false,
+      "guard_reason": "entities"
+    },
+    {
+      "id": "d26",
+      "label": "different",
+      "kind": "entity",
+      "similarity": 0.875,
+      "guard_passes": false,
+      "guard_reason": "entities"
+    },
+    {
+      "id": "d27",
+      "label": "different",
+      "kind": "entity",
+      "similarity": 0.8333,
+      "guard_passes": false,
+      "guard_reason": "entities"
+    },
+    {
+      "id": "d28",
+      "label": "different",
+      "kind": "entity",
+      "similarity": 0.9286,
+      "guard_passes": false,
+      "guard_reason": "entities"
+    },
+    {
+      "id": "d29",
+      "label": "different",
+      "kind": "entity",
+      "similarity": 0.7559,
+      "guard_passes": false,
+      "guard_reason": "entities"
+    },
+    {
+      "id": "d30",
+      "label": "different",
+      "kind": "entity",
+      "similarity": 0.6667,
+      "guard_passes": false,
+      "guard_reason": "entities"
+    },
+    {
+      "id": "d31",
+      "label": "different",
+      "kind": "negation",
+      "similarity": 0.9487,
+      "guard_passes": false,
+      "guard_reason": "negation"
+    },
+    {
+      "id": "d32",
+      "label": "different",
+      "kind": "negation",
+      "similarity": 0.9487,
+      "guard_passes": false,
+      "guard_reason": "negation"
+    },
+    {
+      "id": "d33",
+      "label": "different",
+      "kind": "negation",
+      "similarity": 0.8771,
+      "guard_passes": false,
+      "guard_reason": "negation"
+    },
+    {
+      "id": "d34",
+      "label": "different",
+      "kind": "negation",
+      "similarity": 0.9129,
+      "guard_passes": false,
+      "guard_reason": "negation"
+    },
+    {
+      "id": "d35",
+      "label": "different",
+      "kind": "negation",
+      "similarity": 0.9258,
+      "guard_passes": false,
+      "guard_reason": "negation"
+    },
+    {
+      "id": "d36",
+      "label": "different",
+      "kind": "negation",
+      "similarity": 0.866,
+      "guard_passes": false,
+      "guard_reason": "negation"
+    },
+    {
+      "id": "d37",
+      "label": "different",
+      "kind": "comparison",
+      "similarity": 0.8333,
+      "guard_passes": false,
+      "guard_reason": "comparison"
+    },
+    {
+      "id": "d38",
+      "label": "different",
+      "kind": "comparison",
+      "similarity": 0.875,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "d39",
+      "label": "different",
+      "kind": "comparison",
+      "similarity": 0.75,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "d40",
+      "label": "different",
+      "kind": "comparison",
+      "similarity": 0.9428,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "d41",
+      "label": "different",
+      "kind": "comparison",
+      "similarity": 0.9,
+      "guard_passes": false,
+      "guard_reason": "comparison"
+    },
+    {
+      "id": "d42",
+      "label": "different",
+      "kind": "comparison",
+      "similarity": 0.6708,
+      "guard_passes": false,
+      "guard_reason": "comparison"
+    },
+    {
+      "id": "d43",
+      "label": "different",
+      "kind": "direction",
+      "similarity": 1,
+      "guard_passes": false,
+      "guard_reason": "direction"
+    },
+    {
+      "id": "d44",
+      "label": "different",
+      "kind": "direction",
+      "similarity": 0.825,
+      "guard_passes": false,
+      "guard_reason": "direction"
+    },
+    {
+      "id": "d45",
+      "label": "different",
+      "kind": "direction",
+      "similarity": 0.8889,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "d46",
+      "label": "different",
+      "kind": "topic",
+      "similarity": 0.7143,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "d47",
+      "label": "different",
+      "kind": "topic",
+      "similarity": 0.9045,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "d48",
+      "label": "different",
+      "kind": "topic",
+      "similarity": 0.5714,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "d49",
+      "label": "different",
+      "kind": "topic",
+      "similarity": 0.875,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "d50",
+      "label": "different",
+      "kind": "topic",
+      "similarity": 0.9091,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "d51",
+      "label": "different",
+      "kind": "topic",
+      "similarity": 0.75,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "d52",
+      "label": "different",
+      "kind": "topic",
+      "similarity": 0.804,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "d53",
+      "label": "different",
+      "kind": "topic",
+      "similarity": 0.9091,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "d54",
+      "label": "different",
+      "kind": "topic",
+      "similarity": 0.8944,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "d55",
+      "label": "different",
+      "kind": "topic",
+      "similarity": 0.9,
+      "guard_passes": false,
+      "guard_reason": "comparison"
+    },
+    {
+      "id": "d56",
+      "label": "different",
+      "kind": "unit",
+      "similarity": 0.8,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "d57",
+      "label": "different",
+      "kind": "unit",
+      "similarity": 1,
+      "guard_passes": false,
+      "guard_reason": "direction"
+    },
+    {
+      "id": "d58",
+      "label": "different",
+      "kind": "audience",
+      "similarity": 0.6682,
+      "guard_passes": false,
+      "guard_reason": "numbers"
+    },
+    {
+      "id": "d59",
+      "label": "different",
+      "kind": "format",
+      "similarity": 0.8807,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "d60",
+      "label": "different",
+      "kind": "time",
+      "similarity": 0.8944,
+      "guard_passes": false,
+      "guard_reason": "dates"
+    },
+    {
+      "id": "s01",
+      "label": "same",
+      "kind": "paraphrase",
+      "similarity": 0.8018,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "s02",
+      "label": "same",
+      "kind": "paraphrase",
+      "similarity": 0.8571,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "s03",
+      "label": "same",
+      "kind": "paraphrase",
+      "similarity": 0.9037,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "s04",
+      "label": "same",
+      "kind": "paraphrase",
+      "similarity": 0.6172,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "s05",
+      "label": "same",
+      "kind": "paraphrase",
+      "similarity": 0.6682,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "s06",
+      "label": "same",
+      "kind": "paraphrase",
+      "similarity": 0.8819,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "s07",
+      "label": "same",
+      "kind": "paraphrase",
+      "similarity": 0.4009,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "s08",
+      "label": "same",
+      "kind": "paraphrase",
+      "similarity": 0.6804,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "s09",
+      "label": "same",
+      "kind": "paraphrase",
+      "similarity": 0.7303,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "s10",
+      "label": "same",
+      "kind": "paraphrase",
+      "similarity": 0.7454,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "s11",
+      "label": "same",
+      "kind": "paraphrase",
+      "similarity": 0.6172,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "s12",
+      "label": "same",
+      "kind": "paraphrase",
+      "similarity": 0,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "s13",
+      "label": "same",
+      "kind": "paraphrase",
+      "similarity": 0.8889,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "s14",
+      "label": "same",
+      "kind": "paraphrase",
+      "similarity": 0.6682,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "s15",
+      "label": "same",
+      "kind": "paraphrase",
+      "similarity": 0.8182,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "s16",
+      "label": "same",
+      "kind": "paraphrase",
+      "similarity": 0.7559,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "s17",
+      "label": "same",
+      "kind": "paraphrase",
+      "similarity": 0.6838,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "s18",
+      "label": "same",
+      "kind": "paraphrase",
+      "similarity": 0.5,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "s19",
+      "label": "same",
+      "kind": "paraphrase",
+      "similarity": 0.8333,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "s20",
+      "label": "same",
+      "kind": "paraphrase",
+      "similarity": 0.7143,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "s21",
+      "label": "same",
+      "kind": "paraphrase",
+      "similarity": 0.7303,
+      "guard_passes": false,
+      "guard_reason": "entities"
+    },
+    {
+      "id": "s22",
+      "label": "same",
+      "kind": "paraphrase",
+      "similarity": 0.8,
+      "guard_passes": false,
+      "guard_reason": "comparison"
+    },
+    {
+      "id": "s23",
+      "label": "same",
+      "kind": "paraphrase",
+      "similarity": 0.5443,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "s24",
+      "label": "same",
+      "kind": "paraphrase",
+      "similarity": 0.6299,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "s25",
+      "label": "same",
+      "kind": "paraphrase",
+      "similarity": 0.7071,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "s26",
+      "label": "same",
+      "kind": "paraphrase",
+      "similarity": 0.4558,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "s27",
+      "label": "same",
+      "kind": "paraphrase",
+      "similarity": 0.6667,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "s28",
+      "label": "same",
+      "kind": "paraphrase",
+      "similarity": 0.7559,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "s29",
+      "label": "same",
+      "kind": "paraphrase",
+      "similarity": 0.6667,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "s30",
+      "label": "same",
+      "kind": "paraphrase",
+      "similarity": 0.825,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "s31",
+      "label": "same",
+      "kind": "paraphrase",
+      "similarity": 0.1667,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "s32",
+      "label": "same",
+      "kind": "paraphrase",
+      "similarity": 0.8018,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "s33",
+      "label": "same",
+      "kind": "paraphrase",
+      "similarity": 0.9258,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "s34",
+      "label": "same",
+      "kind": "paraphrase",
+      "similarity": 0.7143,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "s35",
+      "label": "same",
+      "kind": "paraphrase",
+      "similarity": 0.6172,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "s36",
+      "label": "same",
+      "kind": "paraphrase",
+      "similarity": 0.5477,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "s37",
+      "label": "same",
+      "kind": "paraphrase",
+      "similarity": 0.6667,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "s38",
+      "label": "same",
+      "kind": "paraphrase",
+      "similarity": 0.7977,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "s39",
+      "label": "same",
+      "kind": "paraphrase",
+      "similarity": 0.7715,
+      "guard_passes": true,
+      "guard_reason": null
+    },
+    {
+      "id": "s40",
+      "label": "same",
+      "kind": "paraphrase",
+      "similarity": 0.6172,
+      "guard_passes": true,
+      "guard_reason": null
+    }
+  ]
+}

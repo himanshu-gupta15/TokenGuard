@@ -8,7 +8,9 @@
  *   - dates and times (month and weekday names, relative days like "tomorrow"),
  *   - named entities (capitalized words that are not common words, acronyms, quoted text),
  *   - negation (not, never, no, n't, without, ...),
- *   - comparison and direction words (more/less, before/after, increase/decrease, ...).
+ *   - comparison and direction words (more/less, before/after, increase/decrease, ...),
+ *   - conversion direction ("USD to INR" vs "INR to USD", "from English to Hindi"), compared
+ *     when both queries state one (word order alone is not compared, so paraphrases still hit).
  * Any difference makes it a miss. This is deliberately strict: a false miss costs one LLM call,
  * a false hit gives a user a wrong answer.
  */
@@ -16,7 +18,7 @@
 export interface GuardResult {
   match: boolean;
   /** Which kind of fact differed. */
-  reason: 'numbers' | 'dates' | 'entities' | 'negation' | 'comparison' | null;
+  reason: 'numbers' | 'dates' | 'entities' | 'negation' | 'comparison' | 'direction' | null;
 }
 
 const NUMBER_WORDS: Record<string, string> = {
@@ -60,12 +62,31 @@ function normalizeNumber(raw: string): string {
   return `${n}${cleaned.endsWith('%') ? '%' : ''}`;
 }
 
+/** Units and currencies whose order in "X to Y" / "X in Y" sets the direction of a conversion. */
+const UNITS = new Set([
+  'usd', 'inr', 'eur', 'gbp', 'jpy', 'aed', 'dollars', 'rupees', 'euros', 'pounds', 'yen', 'celsius', 'fahrenheit', 'kelvin',
+  'km', 'kilometers', 'kilometres', 'miles', 'meters', 'metres', 'feet', 'inches', 'cm', 'kg', 'kilograms', 'lbs', 'grams', 'ounces', 'liters', 'litres', 'gallons',
+]);
+
+/** Ordered "a>b" pairs: "from A to B" (any words) and "A to/into/in B" (units and currencies). */
+function directions(text: string): string[] {
+  const out: string[] = [];
+  for (const m of text.matchAll(/\bfrom\s+([A-Za-z]+)\s+(?:to|into)\s+([A-Za-z]+)/gi)) out.push(`${m[1]?.toLowerCase()}>${m[2]?.toLowerCase()}`);
+  for (const m of text.matchAll(/\b([A-Za-z]+)\s+(?:to|into|in)\s+([A-Za-z]+)\b/gi)) {
+    const a = m[1]?.toLowerCase() ?? '';
+    const b = m[2]?.toLowerCase() ?? '';
+    if (UNITS.has(a) && UNITS.has(b)) out.push(`${a}>${b}`);
+  }
+  return out.sort();
+}
+
 interface Facts {
   numbers: string[];
   dates: string[];
   entities: string[];
   negation: boolean;
   comparison: string[];
+  directions: string[];
 }
 
 const sorted = (items: Iterable<string>) => [...items].sort();
@@ -94,7 +115,7 @@ export function extractFacts(text: string): Facts {
     const acronym = /^[A-Z]{2,}$/.test(word);
     if (capitalized || acronym) entities.add(lower);
   }
-  return { numbers: numbers.sort(), dates: sorted(dates), entities: sorted(entities), negation, comparison: sorted(comparison) };
+  return { numbers: numbers.sort(), dates: sorted(dates), entities: sorted(entities), negation, comparison: sorted(comparison), directions: directions(text) };
 }
 
 const same = (a: string[], b: string[]) => a.length === b.length && a.every((v, i) => v === b[i]);
@@ -108,5 +129,6 @@ export function factsMatch(query: string, cached: string): GuardResult {
   if (a.negation !== b.negation) return { match: false, reason: 'negation' };
   if (!same(a.comparison, b.comparison)) return { match: false, reason: 'comparison' };
   if (!same(a.entities, b.entities)) return { match: false, reason: 'entities' };
+  if (a.directions.length > 0 && b.directions.length > 0 && !same(a.directions, b.directions)) return { match: false, reason: 'direction' };
   return { match: true, reason: null };
 }

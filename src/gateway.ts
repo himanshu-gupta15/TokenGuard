@@ -13,6 +13,7 @@ import { MemoryVectorStore, type VectorStore } from './cache/vectorStore.js';
 import type { KeyCache } from './auth/keyCache.js';
 import type { Config } from './config.js';
 import { SecretBox } from './crypto/secretBox.js';
+import type { StatsSource } from './accounting/stats.js';
 import type { SpendSource, UsageSink } from './db/clickhouse.js';
 import { MemoryUsageStore } from './db/memoryUsage.js';
 import type { Store } from './db/store.js';
@@ -21,6 +22,7 @@ import type { Logger } from './logger.js';
 import { createProviderAgent } from './providers/http.js';
 import { createAdapters, ProviderRegistry, type ProviderBaseUrls } from './providers/registry.js';
 import { CircuitBreaker } from './reliability/circuitBreaker.js';
+import { dashboardRouter } from './routes/dashboard.js';
 import { adminRouter } from './routes/admin.js';
 import { chatRouter } from './routes/chat.js';
 import { isRoutingConfigured } from './routing/autoRouter.js';
@@ -102,11 +104,13 @@ export interface AccountingBackends {
   usageSink: UsageSink;
   spend: SpendSource | null;
   spill: SpillQueue | null;
+  /** Dashboard queries (/admin/stats); null turns the endpoint into a 503. */
+  stats?: StatsSource | null;
 }
 
 export function memoryAccounting(now?: () => number): AccountingBackends & { usageStore: MemoryUsageStore } {
   const usageStore = new MemoryUsageStore();
-  return { rateLimiter: new MemoryRateLimiter(now), budgets: new MemoryBudgetStore(), usageSink: usageStore, spend: usageStore, spill: null, usageStore };
+  return { rateLimiter: new MemoryRateLimiter(now), budgets: new MemoryBudgetStore(), usageSink: usageStore, spend: usageStore, stats: usageStore, spill: null, usageStore };
 }
 
 export interface Gateway {
@@ -261,6 +265,7 @@ export function createGateway(config: GatewayConfig, store: Store, keyCache: Key
       accounting: { admission, prices, usage },
       pii: { enabled: config.PII_ENABLED, detectors: config.PII_DETECTORS },
     }),
+    dashboardRouter(),
     modelsRouter({ authenticator, registry, routingConfigured: isRoutingConfigured(routingTiers) }),
     adminRouter({
       adminToken: config.ADMIN_TOKEN,
@@ -272,6 +277,7 @@ export function createGateway(config: GatewayConfig, store: Store, keyCache: Key
       prices,
       budgets: backends.budgets,
       spend: backends.spend,
+      stats: backends.stats ?? null,
       cache,
     }),
   ];

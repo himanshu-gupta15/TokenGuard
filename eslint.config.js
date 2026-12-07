@@ -14,6 +14,16 @@ export default defineConfig(
     },
   },
   {
+    // The dashboard's browser script (plain JS, served as is).
+    files: ['public/**/*.js'],
+    languageOptions: {
+      sourceType: 'script',
+      globals: Object.fromEntries(
+        ['document', 'window', 'sessionStorage', 'fetch', 'URLSearchParams', 'Intl', 'console'].map((name) => [name, 'readonly']),
+      ),
+    },
+  },
+  {
     files: ['eslint.config.js', 'bench/**/*.ts'],
     rules: { 'no-console': 'off' },
   },

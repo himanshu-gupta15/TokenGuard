@@ -62,6 +62,7 @@ function main(): void {
       budgets: new RedisBudgetStore(redis),
       usageSink: usageStore,
       spend: usageStore,
+      stats: usageStore,
       spill: new RedisSpillQueue(redis),
     },
     cache: {

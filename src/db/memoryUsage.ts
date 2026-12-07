@@ -1,4 +1,5 @@
 import type { BudgetScopeKind } from '../accounting/budget.js';
+import { computeStats, type StatsQuery, type StatsSource, type UsageStats } from '../accounting/stats.js';
 import type { UsageBatch, UsageEvent } from '../accounting/usageEvent.js';
 import type { SpendSource, UsageSink } from './clickhouse.js';
 
@@ -6,7 +7,7 @@ import type { SpendSource, UsageSink } from './clickhouse.js';
  * In-memory stand-in for ClickHouse (fast tests, local runs without ClickHouse). Deduplicates
  * by batch id like insert_deduplication_token does; `failing` simulates an outage.
  */
-export class MemoryUsageStore implements UsageSink, SpendSource {
+export class MemoryUsageStore implements UsageSink, SpendSource, StatsSource {
   readonly events: UsageEvent[] = [];
   private readonly seen = new Set<string>();
   failing = false;
@@ -30,5 +31,10 @@ export class MemoryUsageStore implements UsageSink, SpendSource {
       })
       .reduce((sum, e) => sum + e.cost_usd, 0);
     return Math.max(0, Math.ceil(usd * 1_000_000 - 1e-6));
+  }
+
+  async stats(query: StatsQuery): Promise<UsageStats> {
+    if (this.failing) throw new Error('connect ECONNREFUSED (memory usage store failing)');
+    return computeStats(this.events, query);
   }
 }
