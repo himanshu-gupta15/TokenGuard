@@ -38,7 +38,7 @@ export class MemoryStore implements Store {
 
   async createTenant(name: string): Promise<Tenant> {
     this.check();
-    const tenant: Tenant = { id: randomUUID(), name, status: 'active', monthlyBudgetUsd: null, cacheSimilarityThreshold: null, piiEnabled: null, piiDetectors: [], createdAt: new Date() };
+    const tenant: Tenant = { id: randomUUID(), name, status: 'active', monthlyBudgetUsd: null, cacheSimilarityThreshold: null, piiEnabled: null, piiDetectors: [], createdAt: new Date(), deletedAt: null };
     this.tenants.set(tenant.id, tenant);
     return { ...tenant };
   }
@@ -63,6 +63,19 @@ export class MemoryStore implements Store {
     return { ...t };
   }
 
+  async renameTenant(id: string, name: string): Promise<Tenant | null> {
+    this.check();
+    const t = this.tenants.get(id);
+    if (!t) return null;
+    t.name = name;
+    return { ...t };
+  }
+
+  async listTenants(): Promise<Tenant[]> {
+    this.check();
+    return [...this.tenants.values()].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()).map((t) => ({ ...t }));
+  }
+
   async updateTenantSettings(id: string, patch: Partial<TenantSettings>): Promise<Tenant | null> {
     this.check();
     const t = this.tenants.get(id);
@@ -83,6 +96,7 @@ export class MemoryStore implements Store {
       rpmLimit: key.rpmLimit ?? null,
       tpmLimit: key.tpmLimit ?? null,
       monthlyBudgetUsd: key.monthlyBudgetUsd ?? null,
+      createdByUserId: key.createdByUserId ?? null,
       id: randomUUID(),
       revokedAt: null,
       createdAt: new Date(),

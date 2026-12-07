@@ -1,3 +1,5 @@
+import { MemoryAccountsStore } from '../../src/accounts/memoryStore.js';
+import { defineAccountsContract } from '../contract/accounts.contract.js';
 import { MemoryExactCache } from '../../src/cache/exactCache.js';
 import { MemoryVectorStore } from '../../src/cache/vectorStore.js';
 import { defineCacheContract } from '../contract/cache.contract.js';
@@ -67,4 +69,9 @@ defineStatsContract('memory', async () => {
   const store = new MemoryUsageStore();
   let n = 0;
   return { source: store, insert: (events) => store.insert({ id: `batch-${++n}`, events }) };
+});
+
+defineAccountsContract('memory', async () => {
+  const store = new MemoryStore();
+  return { store, accounts: new MemoryAccountsStore(store) };
 });

@@ -2,7 +2,7 @@
 
 Open-source, OpenAI-compatible LLM gateway: point the official OpenAI SDK at TokenGuard by changing only `baseURL` and `apiKey`, and get caching, PII redaction, cost-aware routing, retries/fallbacks, rate limits and usage analytics.
 
-> **Status: all phases (0–7) built.** Everything below is implemented and tested: `npm test` runs the suite in memory, and `npm run test:db` runs it against real Postgres, Redis, ClickHouse and Qdrant. Benchmark numbers come from runs on one laptop and are reproducible with the `bench:*` scripts.
+> **Status: phases 0–8 built** (gateway, plus the accounts backend for the web app; the web app itself is Phase 9). Everything below is implemented and tested: `npm test` runs the suite in memory, and `npm run test:db` runs it against real Postgres, Redis, ClickHouse, Qdrant and the Firebase Auth Emulator. Benchmark numbers come from runs on one laptop and are reproducible with the `bench:*` scripts.
 
 ## Features
 
@@ -30,6 +30,11 @@ Open-source, OpenAI-compatible LLM gateway: point the official OpenAI SDK at Tok
   - redacts before the cache and the provider, including tool calls;
   - restores values in the answer, also when a placeholder is split across stream chunks.
 - **Cost-aware routing**: `model: "auto"` picks a cheap, standard or strong tier from the prompt. It moves up a tier for context and capability needs, and moves to another tier on outages.
+- **Accounts for the web app** (Firebase Authentication, data in Postgres):
+  - Google, GitHub and email/password sign-in, httpOnly session cookies, CSRF protection;
+  - organizations with OWNER / ADMIN / MEMBER roles, invites, ownership transfer, account and org deletion;
+  - per-org API keys, budgets, provider keys (BYOK) and stats;
+  - an audit log, and a super-admin role granted only from the command line.
 - **Operations**:
   - an admin API for tenants, keys, limits, prices, models, provider keys and cache purges;
   - a **dashboard** (`/dashboard`) and `GET /admin/stats`;
@@ -323,6 +328,84 @@ curl -X PUT localhost:8080/admin/models/llama-3.3-70b -H "Authorization: Bearer 
 
 Model ids containing `/` (OpenRouter style) work everywhere: `GET /v1/models/meta-llama/llama-3.3-70b-instruct` and the encoded form `/v1/models/meta-llama%2Fllama-3.3-70b-instruct` (what the OpenAI SDK sends) are the same model.
 
+## Web-app accounts (Firebase)
+
+The web app (Phase 9) talks to `/api/*` on the same server. These routes exist only when `FIREBASE_PROJECT_ID` is set; without it the gateway runs exactly as before. Firebase only proves who someone is. Users, organizations, roles and invites live in Postgres, and an organization is a tenant.
+
+**Sessions**
+- The web app signs in with the Firebase Web SDK and posts the ID token to `POST /api/auth/session` `{id_token}`. The token must come from a sign-in in the last 5 minutes.
+- The server answers with two cookies:
+  - `__Host-tg_session`: Firebase session cookie, httpOnly, Secure, SameSite=Lax, 5 days;
+  - `__Host-tg_csrf`: readable by the page.
+- Every request verifies the session cookie with Firebase, revocation included, then loads the user from Postgres.
+- State-changing requests need:
+  - an `Origin` (or `Referer`) listed in `WEB_ORIGINS`;
+  - with a session, an `x-csrf-token` header equal to the CSRF cookie.
+- `POST /api/auth/logout` clears the cookies and revokes the user's refresh tokens, which signs them out **on every device**.
+- The web app must call `/api` through its own origin (Next.js rewrites), so the cookies are first-party.
+
+**Rules**
+- **Organizations and roles:**
+  - a user with no organization gets an empty `orgs` list (onboarding); creating one makes them OWNER;
+  - every org route is `/api/app/orgs/{orgId}/…`, and membership is checked on every request;
+  - a non-member gets **404**, never 403, so ids of other orgs reveal nothing.
+- **Roles:** MEMBER reads and uses the playground. ADMIN also manages keys, budgets, provider keys, members and invites. OWNER also grants OWNER, transfers ownership and deletes the org.
+- **Last owner:** the last OWNER can't leave, be removed or be demoted. This is enforced in one transaction with a row lock, so two owners demoting each other at once leave one.
+- **Email verification:**
+  - unverified users can sign in and create an org;
+  - they can't create API keys, invites or provider keys, or accept invites;
+  - verification is read live from Firebase, so it applies as soon as the user clicks the link.
+- **Invites:**
+  - the token is 32 random bytes; only its SHA-256 is stored;
+  - the link carries the token in the URL fragment (`/invite#token=…`), so it is never sent to a server log;
+  - they are single use, expire after 7 days, can be accepted only by the invited email, and can be revoked;
+  - re-inviting replaces the pending invite.
+  - Sends are limited per user and per org (`INVITES_PER_HOUR`). With no mailer configured, the API returns the link for the inviter to share.
+- **Removal and deletion:**
+  - removing a member ends their access on their next request;
+  - deleting an org (OWNER, typing its exact name) revokes all its keys and invites at once;
+  - deleting an account:
+    - deletes the orgs where the user is the only member;
+    - leaves the others;
+    - is refused while the user is the last owner of an org with other members (transfer ownership first);
+    - then anonymises the user row and deletes the Firebase user.
+- **Same email, several sign-in methods:** Firebase links Google, GitHub and password sign-ins for one email to one account, and the database never holds two active users with one email.
+- **Super admin:** the Firebase custom claim `superAdmin: true`, set only with `npm run accounts:superadmin -- someone@example.com [--revoke]`. The server re-reads it from Firebase on each `/api/super` request, and non-admins get 404.
+- **Audit log:** records key create, revoke, budget and limit changes; role changes; member removal; invites; org budget changes, rename and delete; provider keys; and super-admin actions. With accounts enabled, changes made with the admin token are recorded too (actor `admin_token`). Entries hold ids and settings only, never keys, tokens or prompts.
+- **Rate limits:** `/api/auth/*` is limited per IP (`AUTH_RATE_LIMIT_PER_MINUTE`).
+
+| Method & path | Role | Purpose |
+| --- | --- | --- |
+| `POST /api/auth/session` `{id_token}` | — | Start a session; returns `user`, `orgs`, `csrf_token` |
+| `POST /api/auth/logout` | session | End all sessions |
+| `GET` / `PATCH /api/app/me` `{name}` | session | Profile, orgs, `super_admin` |
+| `DELETE /api/app/me` `{confirm: "DELETE"}` | session | Delete the account (409 `last_owner` when blocked) |
+| `POST /api/app/orgs` `{name}` | session | Create an org (you become OWNER) |
+| `POST /api/app/invites/accept` `{token}` | verified | Join the org |
+| `GET /api/app/orgs/{orgId}` | MEMBER | The org and your role |
+| `PATCH /api/app/orgs/{orgId}` `{name?, monthly_budget_usd?}` | ADMIN | Rename, set the budget |
+| `DELETE /api/app/orgs/{orgId}` `{confirm_name}` | OWNER | Delete the org |
+| `GET /api/app/orgs/{orgId}/members` | MEMBER | Members and roles |
+| `PATCH /api/app/orgs/{orgId}/members/{userId}` `{role}` | ADMIN (OWNER for owner changes) | Change a role |
+| `DELETE /api/app/orgs/{orgId}/members/{userId}` | self, or ADMIN (OWNER to remove an owner) | Leave / remove |
+| `POST /api/app/orgs/{orgId}/transfer-ownership` `{user_id}` | OWNER | Transfer ownership |
+| `GET` / `POST /api/app/orgs/{orgId}/invites` `{email, role}`; `DELETE …/invites/{id}` | ADMIN (+ verified to send) | Invites |
+| `GET` / `POST /api/app/orgs/{orgId}/keys`; `PATCH …/keys/{id}`; `POST …/keys/{id}/revoke` | MEMBER reads, ADMIN (+ verified to create) changes | API keys (plaintext shown once), limits, budgets, spend per key |
+| `GET /api/app/orgs/{orgId}/provider-keys`; `PUT` / `DELETE …/provider-keys/{provider}` `{api_key}` | MEMBER reads, ADMIN (+ verified to set) changes | BYOK provider keys, shown masked (`sk-…1234`) |
+| `GET /api/app/orgs/{orgId}/stats?range=24h\|7d\|30d` | MEMBER | The org's dashboard numbers |
+| `GET /api/app/orgs/{orgId}/audit` | ADMIN | The last 200 audit entries |
+| `GET /api/super/orgs`; `PATCH /api/super/orgs/{orgId}` `{status}` | super admin | All orgs; disable or enable one |
+
+**Local development** uses the Firebase Auth Emulator. It needs no Java and no Firebase account:
+
+```bash
+npm run emulators                     # Auth Emulator on 127.0.0.1:9099, project demo-tokenguard
+FIREBASE_PROJECT_ID=demo-tokenguard FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 \
+  WEB_ORIGINS=http://localhost:3000 npm run dev
+```
+
+In production set `FIREBASE_PROJECT_ID`, `FIREBASE_SERVICE_ACCOUNT_JSON` and `WEB_ORIGINS`; the server refuses to start with the emulator host in production.
+
 ## Authentication
 
 - Keys look like `tg_live_<43 chars>`. Only the SHA-256 hash and a 16-char visible prefix are stored.
@@ -337,7 +420,10 @@ Model ids containing `/` (OpenRouter style) work everywhere: `GET /v1/models/met
 | `npm run dev` | Run with reload (tsx) |
 | `npm run build` / `npm start` | Compile to `dist/` / run compiled server |
 | `npm test` | Unit + integration tests (vitest, no real providers or datastores needed) |
-| `npm run test:db` | Same contract tests against real Postgres, Redis, ClickHouse and Qdrant. Needs `TEST_DATABASE_URL` (name ending in `_test`), `TEST_REDIS_URL` (non-zero DB), `TEST_CLICKHOUSE_URL` (e.g. `http://tokenguard:tokenguard@localhost:8123/tokenguard_test`) and `TEST_QDRANT_URL` (e.g. `http://localhost:6333`; tests use their own `tokenguard_test_cache_*` collections) |
+| `npm run test:db` | Same contract tests against real Postgres, Redis, ClickHouse, Qdrant and the Firebase Auth Emulator. Needs `TEST_DATABASE_URL` (name ending in `_test`), `TEST_REDIS_URL` (non-zero DB), `TEST_CLICKHOUSE_URL` (e.g. `http://tokenguard:tokenguard@localhost:8123/tokenguard_test`), `TEST_QDRANT_URL` (e.g. `http://localhost:6333`; tests use their own `tokenguard_test_cache_*` collections) and `FIREBASE_AUTH_EMULATOR_HOST` (a local host, e.g. `127.0.0.1:9099`) |
+| `npm run test:db:emulated` | `test:db` inside `firebase emulators:exec`: starts the Auth Emulator, runs the suite, stops it (what CI runs) |
+| `npm run emulators` | Start the Firebase Auth Emulator for local development (project `demo-tokenguard`) |
+| `npm run accounts:superadmin -- <email> [--revoke]` | Grant or remove super-admin access (needs `FIREBASE_PROJECT_ID` and `FIREBASE_SERVICE_ACCOUNT_JSON`, or the emulator host). In the container: `node dist/cli/superadmin.js` |
 | `npm run bench:overhead` | Gateway overhead at 50/200/500 concurrent requests (built gateway + mock + real datastores, each in its own process); writes `bench/results/overhead.json`. Needs the `BENCH_*` variables (see Benchmarks) |
 | `npm run bench:cache` | Cache hit rate and cost saved on a Zipf query stream with paraphrases and one-off questions; writes `bench/results/cache-eval.<embedder>.json` |
 | `npm run bench:semantic` | Semantic cache false-positive rate on `bench/semantic-pairs.json`, with and without the guard, at thresholds 0.80–0.99; writes `bench/results/semantic-eval.<embedder>.json` |
@@ -457,7 +543,13 @@ Prices: Llama 3.1 8B (cheap), GPT-4o mini (standard) and GPT-4o (strong). Perfec
 - **One process tops out at about 4.6k req/s** on a laptop (see Benchmarks). Past that, latency grows from event-loop queueing. Run several replicas behind a load balancer; nothing in the gateway is per-instance except the circuit breaker state.
 - **`gateway_overhead_ms` does not include event-loop queueing.** The clock starts when Express hands over the request. Under CPU saturation the client sees more delay than the dashboard's overhead percentiles show.
 - **Dashboard percentiles are exact.** ClickHouse `quantilesExact` holds the latencies of the whole window in memory, which is fine for millions of rows. For much larger windows, switch to `quantilesTDigest`.
-- **The dashboard has one admin token, with no users or roles.** Anyone with the token sees every tenant. Serve it over HTTPS only.
+- **The dashboard has one admin token, with no users or roles.** Anyone with the token sees every tenant. Serve it over HTTPS only. The web app (Phase 9) replaces it with signed-in users.
+- **Every web-app request calls Firebase.** Checking revocation (`verifySessionCookie(…, true)`) looks the user up in Firebase each time, which adds a network round trip (tens of ms) and makes the web app depend on Firebase being reachable. If it isn't, the API returns `503 identity_unavailable`, not a sign-out. Gated actions also read email verification and the super-admin claim live. `/v1` API-key traffic never calls Firebase.
+- **Logout signs out every device.** Firebase can only revoke all of a user's refresh tokens, not one session.
+- **Firebase revokes by whole seconds.** A session created in the same second as a revocation is not revoked; in practice that is a sign-in at the same moment as a logout.
+- **An unverified account can be claimed by the email's owner.** If someone signs up with your email and a password without verifying it, and you later sign in with Google, Firebase gives you that account: the password is removed and the squatter's sessions are revoked (tested against the emulator). Any org the squatter created comes with it. Unverified users cannot create keys, provider keys or invites, so such an org holds no secrets.
+- **Invites are not emailed yet.** No mail provider is wired in; the API returns the invite link to the inviter, who shares it.
+- **A failed audit write does not undo the change.** Audit entries are written after the change is saved. If that write fails, the change stands and an error is logged with the action and ids, so the entry can be reconstructed; it is not lost silently.
 - **The semantic cache benchmarks have only been run with the mock embedder.** The guard and exact-cache numbers are real; semantic hit and false-positive rates need a real embedding key (see Benchmarks).
 
 - **A slow first token sends headers early.** If the first chunk takes longer than `STREAM_HEARTBEAT_MS` (15 s), a heartbeat sends the response headers before the provider is known. The `x-tokenguard-*` result headers are then missing, and a failure before the first chunk arrives as an SSE error event instead of a JSON error with a 5xx status. Fallback still works in that window.

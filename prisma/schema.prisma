@@ -31,8 +31,12 @@ model Tenant {
   piiDetectors             String[]             @default([])
   createdAt                DateTime             @default(now())
   updatedAt                DateTime             @updatedAt
+  /// Set when the organization was deleted (the tenant is also DISABLED). Rows are kept for audit.
+  deletedAt                DateTime?
   apiKeys                  ApiKey[]
   credentials              ProviderCredential[]
+  memberships              Membership[]
+  invites                  Invite[]
 }
 
 model ApiKey {
@@ -55,6 +59,9 @@ model ApiKey {
   tpmLimit         Int?
   /// Monthly spend limit in USD (UTC calendar month). NULL = no limit.
   monthlyBudgetUsd Decimal?  @db.Decimal(14, 6)
+  /// The dashboard user who created it; NULL for keys made with the admin token or the seed.
+  createdByUserId  String?
+  createdBy        User?     @relation(fields: [createdByUserId], references: [id], onDelete: SetNull)
 
   @@index([tenantId])
 }
@@ -120,4 +127,86 @@ model ModelPrice {
   createdAt     DateTime @default(now())
 
   @@unique([provider, upstreamModel, effectiveFrom])
+}
+
+// ---------------------------------------------------------------- Accounts (Phase 8)
+
+enum Role {
+  OWNER
+  ADMIN
+  MEMBER
+}
+
+/// A person who signs in to the web app (Firebase Authentication). Firebase handles sign-in;
+/// this row is the source of truth for everything else. Email is unique among non-deleted users
+/// (partial unique index on lower(email) in the migration).
+model User {
+  id            String       @id @default(uuid())
+  firebaseUid   String       @unique
+  email         String
+  name          String?
+  emailVerified Boolean      @default(false)
+  disabledAt    DateTime?
+  /// Soft delete: the email is anonymised so it can be used again.
+  deletedAt     DateTime?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+  memberships   Membership[]
+  apiKeys       ApiKey[]
+  invitesSent   Invite[]
+}
+
+/// A user's role in an organization (a Tenant).
+model Membership {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tenantId  String
+  tenant    Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  role      Role
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, tenantId])
+  @@index([tenantId])
+}
+
+/// An invitation to join an organization. Only the SHA-256 hash of the token is stored.
+/// At most one pending invite per (tenant, email): partial unique index in the migration.
+model Invite {
+  id          String    @id @default(uuid())
+  tenantId    String
+  tenant      Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  /// Lower case.
+  email       String
+  role        Role
+  tokenHash   String    @unique
+  expiresAt   DateTime
+  acceptedAt  DateTime?
+  revokedAt   DateTime?
+  invitedById String?
+  invitedBy   User?     @relation(fields: [invitedById], references: [id], onDelete: SetNull)
+  createdAt   DateTime  @default(now())
+
+  @@index([tenantId])
+}
+
+/// Who did what. Holds ids and counts only: never secrets, tokens or prompts.
+model AuditLog {
+  id          String   @id @default(uuid())
+  /// Insertion order: timestamps tie within a millisecond, an audit trail must not.
+  seq         BigInt   @unique @default(autoincrement())
+  /// user | admin_token | system
+  actorType   String
+  actorUserId String?
+  tenantId    String?
+  action      String
+  targetType  String?
+  targetId    String?
+  ip          String?
+  metadata    Json     @default("{}")
+  createdAt   DateTime @default(now())
+
+  @@index([tenantId, seq])
+  @@index([actorUserId, seq])
 }

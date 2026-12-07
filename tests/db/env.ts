@@ -41,3 +41,14 @@ export function testQdrantUrl(): string {
 }
 
 export const TEST_QDRANT_COLLECTION = 'tokenguard_test_cache';
+
+/** The Firebase project the db suite uses: "demo-" projects can never reach real Firebase. */
+export const TEST_FIREBASE_PROJECT = 'demo-tokenguard';
+
+/** The Auth Emulator (firebase-admin reads FIREBASE_AUTH_EMULATOR_HOST itself). Refuses anything but a local host. */
+export function testAuthEmulatorHost(): string {
+  const host = process.env.FIREBASE_AUTH_EMULATOR_HOST;
+  if (!host) throw new Error('FIREBASE_AUTH_EMULATOR_HOST is required for npm run test:db (e.g. 127.0.0.1:9099; start it with npm run emulators)');
+  if (!/^(127\.0\.0\.1|localhost|\[::1\]):\d+$/.test(host)) throw new Error(`FIREBASE_AUTH_EMULATOR_HOST must be a local emulator (got "${host}")`);
+  return host;
+}

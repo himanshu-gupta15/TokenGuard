@@ -7,8 +7,8 @@ import { generateApiKey } from '../../src/crypto/apiKeys.js';
 import { credentialContext } from '../../src/crypto/secretBox.js';
 import { MemoryStore } from '../../src/db/memoryStore.js';
 import type { UsageEvent } from '../../src/accounting/usageEvent.js';
-import type { ModelInput, ModelRoute, ProviderName } from '../../src/db/store.js';
-import { createGateway, memoryAccounting, memoryCache, type AccountingBackends, type CacheBackends, type Gateway } from '../../src/gateway.js';
+import type { ModelInput, ModelRoute, ProviderName, Store } from '../../src/db/store.js';
+import { createGateway, memoryAccounting, memoryCache, type AccountingBackends, type CacheBackends, type Gateway, type GatewayOptions } from '../../src/gateway.js';
 import { createLifecycle, type Lifecycle } from '../../src/lifecycle.js';
 import { captureLogger, TEST_ENV, testConfig, upCheck } from './app.js';
 
@@ -114,6 +114,10 @@ export interface BuildOptions {
   /** Defaults to in-memory backends. */
   accounting?: AccountingBackends;
   cache?: CacheBackends;
+  /** Web-app accounts: given the gateway's store, returns the identity and accounts store. */
+  accounts?: (store: MemoryStore) => GatewayOptions['accounts'];
+  /** Use this store instead of a fresh MemoryStore (e.g. PrismaStore in the db suite). */
+  store?: Store;
 }
 
 export async function buildGateway(options: BuildOptions = {}): Promise<TestGateway> {
@@ -125,7 +129,8 @@ export async function buildGateway(options: BuildOptions = {}): Promise<TestGate
     ...options.env,
   });
   const { logger, lines } = captureLogger();
-  const store = new MemoryStore();
+  const memoryStore = new MemoryStore();
+  const store = (options.store ?? memoryStore) as MemoryStore;
   const cache = new MemoryKeyCache({ positiveSeconds: 60, negativeSeconds: 10, blockSeconds: 30 });
   const lifecycle = createLifecycle();
   const memory = memoryAccounting(options.now);
@@ -137,6 +142,7 @@ export async function buildGateway(options: BuildOptions = {}): Promise<TestGate
     streams: lifecycle,
     accounting,
     cache: cacheBackends,
+    accounts: options.accounts?.(memoryStore),
   });
   const app = createApp({ config, logger, checks: [upCheck('redis')], drain: lifecycle, routes: gateway.routes });
 

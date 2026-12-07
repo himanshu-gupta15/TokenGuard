@@ -44,6 +44,18 @@ export function defineStoreContract(name: string, setup: () => Promise<Store>) {
       expect(await store.getTenant('not-a-uuid')).toBeNull();
     });
 
+    it('renames and lists tenants (newest first); new tenants are not deleted', async () => {
+      const a = await store.createTenant('first');
+      await new Promise((r) => setTimeout(r, 5));
+      const b = await store.createTenant('second');
+      expect(a.deletedAt).toBeNull();
+      expect(await store.renameTenant(a.id, 'renamed')).toMatchObject({ id: a.id, name: 'renamed' });
+      expect(await store.renameTenant('00000000-0000-4000-8000-000000000000', 'x')).toBeNull();
+      expect(await store.renameTenant('not-a-uuid', 'x')).toBeNull();
+      const ids = (await store.listTenants()).map((t) => t.id);
+      expect(ids.indexOf(b.id)).toBeLessThan(ids.indexOf(a.id));
+    });
+
     it('sets tenant budgets and key limits (only the fields given), and returns them with the key', async () => {
       const t = await store.createTenant('acme');
       expect(t.monthlyBudgetUsd).toBeNull();

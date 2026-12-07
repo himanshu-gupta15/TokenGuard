@@ -66,7 +66,9 @@ jobs:
       - run: npm ci
       # The Qdrant image has no shell tools for a service health check: wait for it here.
       - run: for i in $(seq 1 30); do curl -sf http://localhost:6333/readyz && exit 0; sleep 2; done; exit 1
-      - run: npm run test:db
+      # Firebase Auth Emulator (no Java needed for auth): emulators:exec starts it, sets
+      # FIREBASE_AUTH_EMULATOR_HOST for the tests and stops it afterwards. Never real Firebase.
+      - run: npm run test:db:emulated
 
   docker:
     runs-on: ubuntu-latest

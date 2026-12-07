@@ -24,7 +24,7 @@ import {
 /** Decimal columns hold USD amounts with 6 decimals; a JS number represents them exactly enough. */
 const toNumber = (value: Prisma.Decimal | null): number | null => (value === null ? null : value.toNumber());
 
-const toTenant = (row: TenantRow): Tenant => ({
+export const toTenant = (row: TenantRow): Tenant => ({
   id: row.id,
   name: row.name,
   status: row.status === 'ACTIVE' ? 'active' : 'disabled',
@@ -33,6 +33,7 @@ const toTenant = (row: TenantRow): Tenant => ({
   piiEnabled: row.piiEnabled,
   piiDetectors: row.piiDetectors,
   createdAt: row.createdAt,
+  deletedAt: row.deletedAt,
 });
 
 const toPrice = (row: PriceRow): ModelPrice => ({
@@ -58,6 +59,7 @@ const toKey = (row: ApiKey): ApiKeyRecord => ({
   rpmLimit: row.rpmLimit,
   tpmLimit: row.tpmLimit,
   monthlyBudgetUsd: toNumber(row.monthlyBudgetUsd),
+  createdByUserId: row.createdByUserId,
 });
 
 const toRoute = (row: RouteRow): ModelRoute => ({
@@ -80,10 +82,10 @@ const toModel = (row: Model & { routes: RouteRow[] }): ModelRecord => ({
 
 const withRoutes = { routes: { orderBy: { position: 'asc' } } } as const;
 
-const isKnownError = (err: unknown, code: string): boolean =>
+export const isKnownError = (err: unknown, code: string): boolean =>
   err instanceof Prisma.PrismaClientKnownRequestError && err.code === code;
 
-const isUuid = (id: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+export const isUuid = (id: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
 
 export class PrismaStore implements Store {
   constructor(private readonly prisma: PrismaClient) {}
@@ -115,6 +117,20 @@ export class PrismaStore implements Store {
       if (isKnownError(err, 'P2025')) return null;
       throw err;
     }
+  }
+
+  async renameTenant(id: string, name: string): Promise<Tenant | null> {
+    if (!isUuid(id)) return null;
+    try {
+      return toTenant(await this.prisma.tenant.update({ where: { id }, data: { name } }));
+    } catch (err) {
+      if (isKnownError(err, 'P2025')) return null;
+      throw err;
+    }
+  }
+
+  async listTenants(): Promise<Tenant[]> {
+    return (await this.prisma.tenant.findMany({ orderBy: { createdAt: 'desc' } })).map(toTenant);
   }
 
   async updateTenantSettings(id: string, patch: Partial<TenantSettings>): Promise<Tenant | null> {

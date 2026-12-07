@@ -23,6 +23,10 @@ import { createProviderAgent } from './providers/http.js';
 import { createAdapters, ProviderRegistry, type ProviderBaseUrls } from './providers/registry.js';
 import { CircuitBreaker } from './reliability/circuitBreaker.js';
 import { dashboardRouter } from './routes/dashboard.js';
+import { auditSink } from './accounts/audit.js';
+import { accountsRouters, type InviteMailer } from './routes/accounts.js';
+import type { Identity } from './accounts/identity.js';
+import type { AccountsStore } from './accounts/store.js';
 import { adminRouter } from './routes/admin.js';
 import { chatRouter } from './routes/chat.js';
 import { isRoutingConfigured } from './routing/autoRouter.js';
@@ -33,6 +37,10 @@ import { modelsRouter } from './routes/models.js';
 export type GatewayConfig = Pick<
   Config,
   | 'ADMIN_TOKEN'
+  | 'FIREBASE_PROJECT_ID'
+  | 'WEB_ORIGINS'
+  | 'AUTH_RATE_LIMIT_PER_MINUTE'
+  | 'INVITES_PER_HOUR'
   | 'MASTER_KEY'
   | 'OPENAI_BASE_URL'
   | 'GROQ_BASE_URL'
@@ -148,6 +156,8 @@ export interface GatewayOptions {
   accounting?: AccountingBackends;
   /** Defaults to in-memory backends (tests); the server passes Redis and Qdrant. */
   cache?: CacheBackends;
+  /** Web-app accounts (Phase 8). Mounted only when FIREBASE_PROJECT_ID is set. */
+  accounts?: { identity: Identity; store: AccountsStore; mailer?: InviteMailer | null };
 }
 
 /** Wires services and routes. The server passes real Postgres/Redis; tests pass in-memory ones. */
@@ -222,6 +232,8 @@ export function createGateway(config: GatewayConfig, store: Store, keyCache: Key
     now,
   );
   const routingTiers = { cheap: config.ROUTING_CHEAP_MODELS, standard: config.ROUTING_STANDARD_MODELS, strong: config.ROUTING_STRONG_MODELS };
+  // With web-app accounts on, admin-token changes are audited too (actor 'admin_token').
+  const adminAudit = config.FIREBASE_PROJECT_ID && options.accounts ? auditSink(options.accounts.store, logger) : null;
   const routes = [
     chatRouter({
       authenticator,
@@ -279,7 +291,33 @@ export function createGateway(config: GatewayConfig, store: Store, keyCache: Key
       spend: backends.spend,
       stats: backends.stats ?? null,
       cache,
+      ...(adminAudit ? { audit: adminAudit } : {}),
     }),
   ];
+  if (config.FIREBASE_PROJECT_ID && options.accounts) {
+    routes.push(
+      ...accountsRouters({
+        identity: options.accounts.identity,
+        accounts: options.accounts.store,
+        mailer: options.accounts.mailer ?? null,
+        store,
+        keyCache,
+        secretBox,
+        registry,
+        rateLimiter: backends.rateLimiter,
+        budgets: backends.budgets,
+        spend: backends.spend,
+        stats: backends.stats ?? null,
+        cache,
+        logger,
+        webOrigins: config.WEB_ORIGINS,
+        authRatePerMinute: config.AUTH_RATE_LIMIT_PER_MINUTE,
+        invitesPerHour: config.INVITES_PER_HOUR,
+        now: options.now,
+      }),
+    );
+  } else if (config.FIREBASE_PROJECT_ID) {
+    throw new Error('FIREBASE_PROJECT_ID is set but no accounts backend was given');
+  }
   return { routes, authenticator, registry, secretBox, breaker, agent, prices, admission, usage, cache };
 }

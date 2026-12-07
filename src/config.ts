@@ -193,6 +193,44 @@ const envSchema = z.object({
       }
       return key;
     }),
+
+  // --- Accounts (Phase 8): web app sign-in with Firebase Authentication ---
+  /** Turns on /api/auth and /api/app. Unset = no accounts (the API-key gateway works alone). */
+  FIREBASE_PROJECT_ID: z.string().regex(/^[a-z0-9-]{4,40}$/, 'must be a Firebase project id').optional(),
+  /** Service account JSON for firebase-admin (production). Not needed with the Auth Emulator. */
+  FIREBASE_SERVICE_ACCOUNT_JSON: z.string().optional(),
+  /** host:port of the Firebase Auth Emulator (development and tests only). */
+  FIREBASE_AUTH_EMULATOR_HOST: z.string().optional(),
+  /** Browser origins of the web app (CSRF Origin check, invite links use the first). */
+  WEB_ORIGINS: z
+    .string()
+    .default('')
+    .transform((s, ctx) => {
+      const list = [...new Set(s.split(',').map((o) => o.trim().replace(/\/+$/, '')).filter(Boolean))];
+      for (const origin of list) {
+        try {
+          if (new URL(origin).origin !== origin) throw new Error('not an origin');
+        } catch {
+          ctx.addIssue({ code: 'custom', message: 'must be comma-separated origins like https://app.example.com' });
+          return z.NEVER;
+        }
+      }
+      return list;
+    }),
+  /** Sign-in and session requests per IP per minute. */
+  AUTH_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().positive().default(30),
+  /** Invitations one user can send per hour (also per organization). */
+  INVITES_PER_HOUR: z.coerce.number().int().positive().default(20),
+}).superRefine((env, ctx) => {
+  if (env.FIREBASE_PROJECT_ID && env.WEB_ORIGINS.length === 0) {
+    ctx.addIssue({ code: 'custom', path: ['WEB_ORIGINS'], message: 'is required when FIREBASE_PROJECT_ID is set' });
+  }
+  if (env.NODE_ENV === 'production' && env.FIREBASE_AUTH_EMULATOR_HOST) {
+    ctx.addIssue({ code: 'custom', path: ['FIREBASE_AUTH_EMULATOR_HOST'], message: 'must not be set in production (it accepts unsigned tokens)' });
+  }
+  if (env.NODE_ENV === 'production' && env.FIREBASE_PROJECT_ID && !env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+    ctx.addIssue({ code: 'custom', path: ['FIREBASE_SERVICE_ACCOUNT_JSON'], message: 'is required in production when FIREBASE_PROJECT_ID is set' });
+  }
 });
 
 export type Config = z.infer<typeof envSchema>;

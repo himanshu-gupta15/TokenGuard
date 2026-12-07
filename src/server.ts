@@ -13,6 +13,8 @@ import { DEFAULT_BLOCK_SECONDS, RedisKeyCache } from './auth/keyCache.js';
 import { createPrisma } from './db/prisma.js';
 import { PrismaStore } from './db/prismaStore.js';
 import { createGateway } from './gateway.js';
+import { FirebaseIdentity } from './accounts/identity.js';
+import { PrismaAccountsStore } from './accounts/prismaStore.js';
 import { createLifecycle, gracefulShutdown } from './lifecycle.js';
 import { createLogger } from './logger.js';
 
@@ -55,7 +57,15 @@ function main(): void {
   ensureClickHouseSchema(clickhouseOptions).catch((err: unknown) => {
     logger.warn({ error: err instanceof Error ? err.message : String(err) }, 'clickhouse schema not created yet; usage events are buffered');
   });
+  const accounts = config.FIREBASE_PROJECT_ID
+    ? {
+        identity: new FirebaseIdentity({ projectId: config.FIREBASE_PROJECT_ID, serviceAccountJson: config.FIREBASE_SERVICE_ACCOUNT_JSON }),
+        store: new PrismaAccountsStore(prisma),
+      }
+    : undefined;
+  if (config.FIREBASE_AUTH_EMULATOR_HOST) logger.warn({ host: config.FIREBASE_AUTH_EMULATOR_HOST }, 'using the Firebase Auth Emulator (development only)');
   const gateway = createGateway(config, new PrismaStore(prisma), keyCache, logger, {
+    accounts,
     streams: lifecycle,
     accounting: {
       rateLimiter: new RedisRateLimiter(redis),

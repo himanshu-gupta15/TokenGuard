@@ -1,13 +1,14 @@
 import { execFileSync } from 'node:child_process';
 import pg from 'pg';
 import { ensureClickHouseSchema } from '../../src/db/clickhouse.js';
-import { testClickHouse, testDatabaseUrl, testQdrantUrl, testRedisUrl } from './env.js';
+import { testAuthEmulatorHost, testClickHouse, testDatabaseUrl, testQdrantUrl, testRedisUrl } from './env.js';
 
 /** Creates the test database if needed and applies all migrations. */
 export async function setup(): Promise<void> {
   const url = testDatabaseUrl();
   testRedisUrl();
   testQdrantUrl();
+  testAuthEmulatorHost();
   const dbName = new URL(url).pathname.slice(1);
   const adminUrl = new URL(url);
   adminUrl.pathname = '/postgres';

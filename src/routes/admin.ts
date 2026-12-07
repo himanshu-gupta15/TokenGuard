@@ -2,9 +2,11 @@
  * Admin API (ADMIN_TOKEN only). Every response uses snake_case like the rest of the API.
  * Key hashes and provider keys are never returned; a new API key's plaintext is returned once.
  */
-import { Router } from 'express';
+import { Router, type Request } from 'express';
 import { z } from 'zod';
 import { budgetMonth, monthRange, type BudgetStore } from '../accounting/budget.js';
+import type { AuditSink } from '../accounts/audit.js';
+import type { AuditEntry } from '../accounts/store.js';
 import { microsToUsd, type PriceBook } from '../accounting/pricing.js';
 import { MAX_RANGE_MS, pickBucketSeconds, type StatsSource } from '../accounting/stats.js';
 import type { KeyCache } from '../auth/keyCache.js';
@@ -46,9 +48,11 @@ export interface AdminDeps {
   stats: StatsSource | null;
   cache: CacheService;
   now?: () => number;
+  /** Records changes made with the admin token (actor 'admin_token'), when accounts are enabled. */
+  audit?: AuditSink;
 }
 
-function parse<T extends z.ZodType>(schema: T, body: unknown): z.infer<T> {
+export function parse<T extends z.ZodType>(schema: T, body: unknown): z.infer<T> {
   const result = schema.safeParse(body ?? {});
   if (!result.success) {
     const issue = result.error.issues[0];
@@ -90,7 +94,7 @@ const tenantJson = (t: Tenant) => ({
   pii_detectors: t.piiDetectors.map((d) => d.toLowerCase()),
   created_at: t.createdAt.toISOString(),
 });
-const keyJson = (k: ApiKeyRecord) => ({
+export const keyJson = (k: ApiKeyRecord) => ({
   id: k.id,
   tenant_id: k.tenantId,
   name: k.name,
@@ -127,13 +131,13 @@ const notFound = (what: string) => errors.notFound(`${what} not found.`, `${what
 
 const createTenantBody = z.object({ name: z.string().trim().min(1).max(200) });
 /** USD amounts: non-negative, at most 6 decimals (micro-dollars), bounded. */
-const usd = z
+export const usd = z
   .number()
   .min(0)
   .max(100_000_000)
   .refine((v) => Math.abs(Math.round(v * 1e6) - v * 1e6) < 1e-3, 'at most 6 decimal places');
-const limit = z.number().int().positive().max(1_000_000_000);
-const atLeastOne = (body: object) => Object.values(body).some((v) => v !== undefined);
+export const limit = z.number().int().positive().max(1_000_000_000);
+export const atLeastOne = (body: object) => Object.values(body).some((v) => v !== undefined);
 const tenantPatchBody = z
   .object({
     status: z.enum(['active', 'disabled']).optional(),
@@ -148,7 +152,7 @@ const tenantPatchBody = z
       .optional(),
   })
   .refine(atLeastOne, 'set at least one of status, monthly_budget_usd, cache_similarity_threshold, pii_enabled, pii_detectors');
-const keyLimitsBody = z
+export const keyLimitsBody = z
   .object({ rpm_limit: limit.nullable().optional(), tpm_limit: limit.nullable().optional(), monthly_budget_usd: usd.nullable().optional() })
   .refine(atLeastOne, 'set at least one of rpm_limit, tpm_limit, monthly_budget_usd');
 /** Prices may start now or later, never in the past: history is not rewritten. */
@@ -160,7 +164,7 @@ const priceBody = z.object({
   output_per_mtok: usd,
   effective_from: z.iso.datetime({ offset: true }).optional(),
 });
-const createKeyBody = z.object({
+export const createKeyBody = z.object({
   rpm_limit: limit.nullable().default(null),
   tpm_limit: limit.nullable().default(null),
   monthly_budget_usd: usd.nullable().default(null),
@@ -171,7 +175,7 @@ const createKeyBody = z.object({
     .refine((v) => Date.parse(v) > Date.now(), 'must be in the future')
     .optional(),
 });
-const providerParam = z.enum(PROVIDERS);
+export const providerParam = z.enum(PROVIDERS);
 const credentialBody = z.object({ api_key: z.string().min(1).max(4096), tenant_id: z.uuid().nullable().default(null) });
 const routeBody = z.object({
   provider: z.enum(PROVIDERS),
@@ -192,6 +196,9 @@ const MODEL_ID = /^[A-Za-z0-9._:/-]{1,128}$/;
 export function adminRouter(deps: AdminDeps): Router {
   const router = Router();
   router.use('/admin', requireAdmin(deps.adminToken));
+  const audit = async (req: Request, entry: Omit<AuditEntry, 'actor' | 'ip'>) => {
+    if (deps.audit) await deps.audit({ ...entry, actor: { type: 'admin_token' }, ip: req.ip ?? null });
+  };
 
   /** The database change is already saved; tell the admin if the cache could not be cleared. */
   async function invalidate(run: () => Promise<unknown>): Promise<void> {
@@ -211,7 +218,9 @@ export function adminRouter(deps: AdminDeps): Router {
     '/admin/tenants',
     asyncHandler(async (req, res) => {
       const body = parse(createTenantBody, req.body);
-      res.status(201).json(tenantJson(await deps.store.createTenant(body.name)));
+      const tenant = await deps.store.createTenant(body.name);
+      await audit(req, { tenantId: tenant.id, action: 'org.create', targetType: 'org', targetId: tenant.id });
+      res.status(201).json(tenantJson(tenant));
     }),
   );
 
@@ -239,6 +248,11 @@ export function adminRouter(deps: AdminDeps): Router {
       if (body.pii_detectors !== undefined) settings.piiDetectors = [...new Set(body.pii_detectors ?? [])];
       if (tenant && Object.keys(settings).length > 0) tenant = await deps.store.updateTenantSettings(id, settings);
       if (!tenant) throw notFound('tenant');
+      const target = { tenantId: tenant.id, targetType: 'org', targetId: tenant.id };
+      if (body.status !== undefined) await audit(req, { ...target, action: `org.${body.status === 'active' ? 'enable' : 'disable'}` });
+      if (body.monthly_budget_usd !== undefined) await audit(req, { ...target, action: 'org.budget_change', metadata: { monthly_budget_usd: body.monthly_budget_usd } });
+      const other = Object.keys(settings).filter((k) => k !== 'monthlyBudgetUsd');
+      if (other.length > 0) await audit(req, { ...target, action: 'org.settings_change', metadata: { fields: other.sort().join(',') } });
       // Cached entries carry the tenant status and budget, so any change drops all of the tenant's keys.
       await invalidate(() => deps.keyCache.invalidateTenant(tenant.id));
       res.json(tenantJson(tenant));
@@ -262,6 +276,7 @@ export function adminRouter(deps: AdminDeps): Router {
           tpmLimit: body.tpm_limit,
           monthlyBudgetUsd: body.monthly_budget_usd,
         });
+        await audit(req, { tenantId: record.tenantId, action: 'key.create', targetType: 'api_key', targetId: record.id, metadata: { prefix: record.prefix } });
         // The only time the plaintext key is ever returned.
         res.status(201).json({ ...keyJson(record), key: generated.plaintext });
       } catch (err) {
@@ -285,6 +300,7 @@ export function adminRouter(deps: AdminDeps): Router {
     asyncHandler(async (req, res) => {
       const key = await deps.store.revokeApiKey(req.params.id ?? '');
       if (!key) throw notFound('key');
+      await audit(req, { tenantId: key.tenantId, action: 'key.revoke', targetType: 'api_key', targetId: key.id, metadata: { prefix: key.prefix } });
       await invalidate(() => deps.keyCache.invalidateKey(key.keyHash, key.tenantId));
       res.json(keyJson(key));
     }),
@@ -300,6 +316,11 @@ export function adminRouter(deps: AdminDeps): Router {
       if (body.monthly_budget_usd !== undefined) patch.monthlyBudgetUsd = body.monthly_budget_usd;
       const key = await deps.store.updateApiKeyLimits(req.params.id ?? '', patch);
       if (!key) throw notFound('key');
+      const keyTarget = { tenantId: key.tenantId, targetType: 'api_key', targetId: key.id };
+      if (body.monthly_budget_usd !== undefined) await audit(req, { ...keyTarget, action: 'key.budget_change', metadata: { monthly_budget_usd: body.monthly_budget_usd } });
+      if (body.rpm_limit !== undefined || body.tpm_limit !== undefined) {
+        await audit(req, { ...keyTarget, action: 'key.limits_change', metadata: { rpm_limit: key.rpmLimit, tpm_limit: key.tpmLimit } });
+      }
       // Limits travel in the cached key entry.
       await invalidate(() => deps.keyCache.invalidateKey(key.keyHash, key.tenantId));
       res.json(keyJson(key));
@@ -371,6 +392,7 @@ export function adminRouter(deps: AdminDeps): Router {
       if (!tenant) throw notFound('tenant');
       try {
         const result = await deps.cache.purge(tenant.id);
+        await audit(req, { tenantId: tenant.id, action: 'org.cache_purge', targetType: 'org', targetId: tenant.id });
         res.json({ tenant_id: tenant.id, purged: true, exact_entries: result.exactEntries });
       } catch {
         throw new ApiError(503, 'The cache could not be purged (Redis or Qdrant unavailable). Please retry.', 'service_unavailable_error', 'cache_unavailable');
@@ -396,6 +418,7 @@ export function adminRouter(deps: AdminDeps): Router {
           effectiveFrom,
         });
         deps.prices.invalidate();
+        await audit(req, { tenantId: null, action: 'price.add', targetType: 'model_price', targetId: `${price.provider}/${price.upstreamModel}`, metadata: { input_per_mtok: price.inputPerMTok, output_per_mtok: price.outputPerMTok } });
         res.status(201).json(priceJson(price));
       } catch (err) {
         if (err instanceof ConflictError) {
@@ -431,6 +454,7 @@ export function adminRouter(deps: AdminDeps): Router {
         throw err;
       }
       deps.registry.invalidate();
+      await audit(req, { tenantId: body.tenant_id, action: 'provider_key.set', targetType: 'provider', targetId: provider });
       res.status(204).end();
     }),
   );
@@ -442,6 +466,7 @@ export function adminRouter(deps: AdminDeps): Router {
       const tenantId = parse(z.uuid().nullable(), typeof req.query.tenant_id === 'string' ? req.query.tenant_id : null);
       if (!(await deps.store.deleteProviderCredential(provider, tenantId))) throw notFound('credential');
       deps.registry.invalidate();
+      await audit(req, { tenantId, action: 'provider_key.remove', targetType: 'provider', targetId: provider });
       res.status(204).end();
     }),
   );
@@ -476,6 +501,7 @@ export function adminRouter(deps: AdminDeps): Router {
         })),
       });
       deps.registry.invalidate();
+      await audit(req, { tenantId: null, action: 'model.upsert', targetType: 'model', targetId: model.id, metadata: { enabled: model.enabled, routes: model.routes.length } });
       res.json(modelJson(model));
     }),
   );

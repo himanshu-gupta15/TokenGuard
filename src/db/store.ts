@@ -22,6 +22,8 @@ export interface Tenant {
   /** Upper-case detector names; empty = the gateway default (PII_DETECTORS). */
   piiDetectors: string[];
   createdAt: Date;
+  /** Set when the organization was deleted (it is also disabled). */
+  deletedAt: Date | null;
 }
 
 /** Tenant settings an admin can change (null = gateway default). */
@@ -42,6 +44,8 @@ export interface ApiKeyRecord {
   tpmLimit: number | null;
   /** USD per UTC calendar month; null = no limit. */
   monthlyBudgetUsd: number | null;
+  /** The dashboard user who created it; null for admin-token and seed keys. */
+  createdByUserId: string | null;
 }
 
 /** A key plus what authentication and admission need from its tenant, in one lookup. */
@@ -69,6 +73,7 @@ export interface NewApiKey {
   rpmLimit?: number | null;
   tpmLimit?: number | null;
   monthlyBudgetUsd?: number | null;
+  createdByUserId?: string | null;
 }
 
 /** USD per million tokens, effective from `effectiveFrom` until a later row for the same model. */
@@ -119,6 +124,10 @@ export interface Store {
   /** Oldest tenant with exactly this name (names are not unique), or null. */
   findTenantByName(name: string): Promise<Tenant | null>;
   setTenantStatus(id: string, status: TenantStatus): Promise<Tenant | null>;
+  /** Returns null if the tenant does not exist. */
+  renameTenant(id: string, name: string): Promise<Tenant | null>;
+  /** Every tenant, newest first (super-admin view). */
+  listTenants(): Promise<Tenant[]>;
   /** Updates only the given settings. Returns null if the tenant does not exist. */
   updateTenantSettings(id: string, patch: Partial<TenantSettings>): Promise<Tenant | null>;
 
