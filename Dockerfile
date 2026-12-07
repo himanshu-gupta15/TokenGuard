@@ -11,10 +11,12 @@ COPY src ./src
 RUN npx prisma generate && npm run build
 
 # ---- deps: production dependencies only ----
+# The Prisma CLI is one of them, so the image can run `prisma migrate deploy` before a release
+# (Render's preDeployCommand). Its engine is fetched by @prisma/engines' own install script.
 FROM node:22-alpine AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --ignore-scripts
+RUN npm ci --omit=dev --ignore-scripts && npm rebuild @prisma/engines
 
 # ---- runtime ----
 FROM node:22-alpine AS runtime
@@ -22,7 +24,8 @@ ENV NODE_ENV=production
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
-COPY package.json ./
+COPY prisma ./prisma
+COPY package.json prisma.config.ts ./
 USER node
 EXPOSE 8080
 HEALTHCHECK --interval=10s --timeout=3s --start-period=10s --retries=3 \

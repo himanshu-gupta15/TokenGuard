@@ -23,10 +23,41 @@ describe('config', () => {
     expect(config.DEBUG_LOG_PROMPTS).toBe(false);
   });
 
-  it('parses booleans strictly ("false" is false)', () => {
-    expect(loadConfig({ ...TEST_ENV, TRUST_PROXY: 'false' }).TRUST_PROXY).toBe(false);
-    expect(loadConfig({ ...TEST_ENV, TRUST_PROXY: 'true' }).TRUST_PROXY).toBe(true);
-    expect(configError({ ...TEST_ENV, TRUST_PROXY: 'maybe' }).issues[0]).toMatch(/^TRUST_PROXY:/);
+  it('parses TRUST_PROXY as off, a hop count or proxy addresses', () => {
+    const trust = (v: string) => loadConfig({ ...TEST_ENV, TRUST_PROXY: v }).TRUST_PROXY;
+    expect(trust('false')).toBe(false);
+    expect(trust('0')).toBe(false);
+    expect(trust('true')).toBe(true);
+    expect(trust('1')).toBe(1);
+    expect(trust('2')).toBe(2);
+    expect(trust('10.0.0.0/8, 192.168.1.4, loopback')).toEqual(['10.0.0.0/8', '192.168.1.4', 'loopback']);
+    expect(trust('fd00::/8')).toEqual(['fd00::/8']);
+    for (const bad of ['maybe', '10.0.0.0/33', '300.1.1.1', '1.2.3.4/8/9', 'fd00::/129', '-1', '100']) {
+      expect(configError({ ...TEST_ENV, TRUST_PROXY: bad }).issues[0], bad).toMatch(/^TRUST_PROXY:/);
+    }
+    expect(loadConfig(TEST_ENV).TRUST_PROXY).toBe(false);
+  });
+
+  it('refuses settings in production that let clients choose their IP or origin', () => {
+    const prod = { ...TEST_ENV, NODE_ENV: 'production' };
+    expect(configError({ ...prod, TRUST_PROXY: 'true' }).issues).toEqual([expect.stringMatching(/^TRUST_PROXY:/)]);
+    expect(loadConfig({ ...prod, TRUST_PROXY: '1' }).TRUST_PROXY).toBe(1);
+    expect(configError({ ...prod, CORS_ORIGINS: 'http://app.example.com' }).issues[0]).toMatch(/^CORS_ORIGINS:.*https/);
+    expect(configError({ ...prod, CORS_ORIGINS: '*' }).issues[0]).toMatch(/^CORS_ORIGINS:/);
+    expect(loadConfig({ ...prod, CORS_ORIGINS: 'https://app.example.com' }).CORS_ORIGINS).toEqual(['https://app.example.com']);
+    expect(configError({ ...prod, WEB_ORIGINS: 'http://localhost:3000' }).issues[0]).toMatch(/^WEB_ORIGINS:/);
+    // Development keeps plain http for localhost.
+    expect(loadConfig({ ...TEST_ENV, WEB_ORIGINS: 'http://localhost:3000' }).WEB_ORIGINS).toEqual(['http://localhost:3000']);
+  });
+
+  it('needs WEB_PROXY_SECRET in production when the web app or the demo is on', () => {
+    const prod = { ...TEST_ENV, NODE_ENV: 'production', WEB_ORIGINS: 'https://app.example.com', FIREBASE_SERVICE_ACCOUNT_JSON: '{}' };
+    expect(configError({ ...prod, FIREBASE_PROJECT_ID: 'tokenguard-prod' }).issues).toEqual([expect.stringMatching(/^WEB_PROXY_SECRET:/)]);
+    expect(configError({ ...prod, DEMO_MODE: 'true' }).issues).toEqual([expect.stringMatching(/^WEB_PROXY_SECRET:/)]);
+    expect(loadConfig({ ...prod, FIREBASE_PROJECT_ID: 'tokenguard-prod', WEB_PROXY_SECRET: 'p'.repeat(32) }).WEB_PROXY_SECRET).toBe('p'.repeat(32));
+    // The API-key gateway alone does not need it.
+    expect(loadConfig(prod).WEB_PROXY_SECRET).toBeUndefined();
+    expect(loadConfig({ ...TEST_ENV, FIREBASE_PROJECT_ID: 'demo-x', WEB_ORIGINS: 'http://localhost:3000' }).WEB_PROXY_SECRET).toBeUndefined();
   });
 
   it('parses lists and sizes', () => {

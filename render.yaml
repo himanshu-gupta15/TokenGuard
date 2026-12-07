@@ -1,0 +1,69 @@
+# Render Blueprint for the gateway (https://render.com/docs/blueprint-spec).
+# The web app goes on Vercel (docs/deploy.md). Postgres, Redis, Qdrant and ClickHouse are external
+# managed services; their URLs are secrets you enter in the dashboard (sync: false), never here.
+services:
+  - type: web
+    name: tokenguard-gateway
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    # Free instances sleep after 15 minutes idle (a cold start on the next API call): use a paid
+    # plan for anything real.
+    plan: starter
+    region: oregon
+    # Migrations run before each release; if one fails, the release stops and the old one stays up.
+    preDeployCommand: npm run db:migrate
+    healthCheckPath: /ready
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "8080"
+      - key: LOG_PRETTY
+        value: "false"
+      # One proxy (Render's load balancer) in front. Browsers reach /api/* through the web app,
+      # which passes their address with WEB_PROXY_SECRET (docs/deploy.md).
+      - key: TRUST_PROXY
+        value: "1"
+      - key: WEB_PROXY_SECRET
+        sync: false
+      - key: READY_CRITICAL_COMPONENTS
+        value: postgres
+      # --- secrets: set in the dashboard ---
+      - key: DATABASE_URL
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: QDRANT_URL
+        sync: false
+      - key: QDRANT_API_KEY
+        sync: false
+      - key: CLICKHOUSE_URL
+        sync: false
+      - key: CLICKHOUSE_USER
+        sync: false
+      - key: CLICKHOUSE_PASSWORD
+        sync: false
+      - key: CLICKHOUSE_DATABASE
+        value: tokenguard
+      - key: ADMIN_TOKEN
+        generateValue: true
+      - key: MASTER_KEY
+        sync: false
+      - key: FIREBASE_PROJECT_ID
+        sync: false
+      - key: FIREBASE_SERVICE_ACCOUNT_JSON
+        sync: false
+      - key: WEB_ORIGINS
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: SENTRY_DSN
+        sync: false
+      - key: SENTRY_ENVIRONMENT
+        value: production
+      - key: EMBEDDING_PROVIDER
+        value: none
+      - key: DEMO_MODE
+        value: "false"

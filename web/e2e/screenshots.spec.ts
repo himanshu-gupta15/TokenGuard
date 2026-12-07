@@ -2,7 +2,8 @@
  * Screenshots of every page for the README: npm run screenshots (writes ../docs/screenshots/).
  * Builds a small realistic org first (keys, traffic, a provider key, an invite).
  */
-import { expect, test, type Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { createUser, ownerWithOrg, setSuperAdmin, signIn } from "./helpers";
 
 const OUT = "../docs/screenshots";
@@ -44,6 +45,11 @@ test("every page", async ({ page, browser }) => {
     await page.goto(path);
     await shot(page, name, { dark: name === "landing" || name === "signin" });
   }
+
+  // The public demo, signed out.
+  await page.goto("/demo");
+  await ask(page, "Ping priya@example.com that the build is green");
+  await shot(page, "demo", { full: false });
 
   // Verify-email, as an unverified user.
   const unverified = await createUser({ verified: false });

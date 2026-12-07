@@ -62,12 +62,12 @@ export interface TestApp {
 }
 
 export function buildTestApp(
-  options: { env?: NodeJS.ProcessEnv; checks?: ComponentCheck[]; routes?: Router[] } = {},
+  options: { env?: NodeJS.ProcessEnv; checks?: ComponentCheck[]; routes?: Router[]; reportError?: AppDeps['reportError'] } = {},
 ): TestApp {
   const config = testConfig(options.env);
   const { logger, lines } = captureLogger();
   const lifecycle = createLifecycle();
-  const deps: AppDeps = { config, logger, checks: options.checks ?? [upCheck('redis')], drain: lifecycle, routes: options.routes };
+  const deps: AppDeps = { config, logger, checks: options.checks ?? [upCheck('redis')], drain: lifecycle, routes: options.routes, reportError: options.reportError };
   const app = createApp(deps);
   return { app, lifecycle, lines };
 }

@@ -14,6 +14,23 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   // Server-sent events from the playground must not be buffered by compression.
   compress: false,
+  async headers() {
+    return [
+      {
+        source: "/:path*",
+        headers: [
+          // Browsers ignore HSTS on plain http, so this is safe in development.
+          { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains; preload" },
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "X-Frame-Options", value: "DENY" },
+          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+          { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()" },
+          // Firebase's sign-in popup talks back to this window through window.opener.
+          { key: "Cross-Origin-Opener-Policy", value: "same-origin-allow-popups" },
+        ],
+      },
+    ];
+  },
   turbopack: {
     root,
     rules: {

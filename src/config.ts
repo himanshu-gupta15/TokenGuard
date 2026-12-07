@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import { z } from 'zod';
 import { PII_TYPES } from './pii/detectors.js';
 
@@ -32,6 +33,38 @@ const csv = z
       .filter((part) => part.length > 0),
   );
 
+const TRUST_KEYWORDS = new Set(['loopback', 'linklocal', 'uniquelocal']);
+
+/**
+ * Express "trust proxy": false, a hop count ("1" = one load balancer in front), or a list of
+ * proxy addresses / CIDRs / keywords. "true" (trust every hop) is accepted but refused in
+ * production: with it, the client address is whatever the client writes in X-Forwarded-For.
+ */
+const trustProxy = z
+  .string()
+  .trim()
+  .default('false')
+  .transform((raw, ctx): boolean | number | string[] => {
+    const v = raw.toLowerCase();
+    if (v === 'false' || v === '' || v === '0') return false;
+    if (v === 'true') return true;
+    if (/^[1-9]\d?$/.test(v)) return Number(v);
+    const parts = raw.split(',').map((p) => p.trim()).filter(Boolean);
+    const valid = parts.every((p) => {
+      if (TRUST_KEYWORDS.has(p.toLowerCase())) return true;
+      const [ip = '', bits, extra] = p.split('/');
+      if (extra !== undefined || isIP(ip) === 0) return false;
+      if (bits === undefined) return true;
+      const max = isIP(ip) === 4 ? 32 : 128;
+      return /^\d{1,3}$/.test(bits) && Number(bits) <= max;
+    });
+    if (!valid || parts.length === 0) {
+      ctx.addIssue({ code: 'custom', message: 'must be false, true, a hop count (1-99), or comma-separated IPs/CIDRs (loopback, linklocal, uniquelocal allowed)' });
+      return z.NEVER;
+    }
+    return parts;
+  });
+
 const positiveMs = (def: number) => z.coerce.number().int().positive().default(def);
 
 const modelList = z
@@ -53,7 +86,7 @@ const envSchema = z.object({
   LOG_PRETTY: z.stringbool().default(false),
   /** Debug mode for prompt logging. Even when on, prompts must be PII-redacted before logging. */
   DEBUG_LOG_PROMPTS: z.stringbool().default(false),
-  TRUST_PROXY: z.stringbool().default(false),
+  TRUST_PROXY: trustProxy,
 
   BODY_LIMIT: z
     .string()
@@ -217,16 +250,51 @@ const envSchema = z.object({
       }
       return list;
     }),
+  /**
+   * Shared with the web app's server: lets its /api proxy pass on the browser's IP (per-IP limits
+   * would otherwise see only the web server). At least 32 characters; unset = not trusted.
+   */
+  WEB_PROXY_SECRET: z.string().min(32, 'must be at least 32 characters').optional(),
+  /** Sentry error reporting (off when unset). Events are scrubbed of secrets and personal data. */
+  SENTRY_DSN: z.url({ protocol: /^https$/ }).optional(),
+  SENTRY_ENVIRONMENT: z.string().trim().min(1).max(64).optional(),
   /** Sign-in and session requests per IP per minute. */
   AUTH_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().positive().default(30),
   /** Invitations one user can send per hour (also per organization). */
   INVITES_PER_HOUR: z.coerce.number().int().positive().default(20),
+
+  // --- Public demo (Phase 10): a playground without sign-in, on one demo org ---
+  DEMO_MODE: z.stringbool().default(false),
+  /** The demo organization (created on first use; disable it in /admin to stop the demo). */
+  DEMO_ORG_NAME: z.string().trim().min(1).max(100).default('Public demo'),
+  /** Models the demo may use. */
+  DEMO_MODELS: csv.default(['auto']).pipe(z.array(z.string().min(1).max(128)).min(1)),
+  DEMO_RPM_PER_IP: z.coerce.number().int().positive().max(600).default(5),
+  DEMO_DAILY_PER_IP: z.coerce.number().int().positive().max(10_000).default(30),
+  DEMO_MAX_TOKENS: z.coerce.number().int().positive().max(4096).default(256),
+  DEMO_MAX_PROMPT_CHARS: z.coerce.number().int().positive().max(32_000).default(2000),
+  /** Monthly spend cap of the demo org, in USD. */
+  DEMO_MONTHLY_BUDGET_USD: z.coerce.number().positive().max(10_000).default(5),
 }).superRefine((env, ctx) => {
+  if (env.DEMO_MODE && env.WEB_ORIGINS.length === 0) {
+    ctx.addIssue({ code: 'custom', path: ['WEB_ORIGINS'], message: 'is required when DEMO_MODE is on (the demo only answers the web app)' });
+  }
   if (env.FIREBASE_PROJECT_ID && env.WEB_ORIGINS.length === 0) {
     ctx.addIssue({ code: 'custom', path: ['WEB_ORIGINS'], message: 'is required when FIREBASE_PROJECT_ID is set' });
   }
+  if (env.NODE_ENV === 'production') {
+    if (env.TRUST_PROXY === true) {
+      ctx.addIssue({ code: 'custom', path: ['TRUST_PROXY'], message: 'must be a hop count or proxy addresses in production (true lets any client choose its IP)' });
+    }
+    for (const [name, list] of [['CORS_ORIGINS', env.CORS_ORIGINS], ['WEB_ORIGINS', env.WEB_ORIGINS]] as const) {
+      if (list.some((o) => o === '*' || !o.startsWith('https://'))) ctx.addIssue({ code: 'custom', path: [name], message: 'must list https:// origins only in production' });
+    }
+  }
   if (env.NODE_ENV === 'production' && env.FIREBASE_AUTH_EMULATOR_HOST) {
     ctx.addIssue({ code: 'custom', path: ['FIREBASE_AUTH_EMULATOR_HOST'], message: 'must not be set in production (it accepts unsigned tokens)' });
+  }
+  if (env.NODE_ENV === 'production' && (env.FIREBASE_PROJECT_ID || env.DEMO_MODE) && !env.WEB_PROXY_SECRET) {
+    ctx.addIssue({ code: 'custom', path: ['WEB_PROXY_SECRET'], message: "is required in production with the web app (otherwise per-IP limits see only the web server's address)" });
   }
   if (env.NODE_ENV === 'production' && env.FIREBASE_PROJECT_ID && !env.FIREBASE_SERVICE_ACCOUNT_JSON) {
     ctx.addIssue({ code: 'custom', path: ['FIREBASE_SERVICE_ACCOUNT_JSON'], message: 'is required in production when FIREBASE_PROJECT_ID is set' });

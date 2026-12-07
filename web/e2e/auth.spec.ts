@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { createOrg, createUser, PASSWORD, signIn, uniqueEmail, verifyFromEmail } from "./helpers";
 
 test("sign up, verify the email, then onboard", async ({ page }) => {

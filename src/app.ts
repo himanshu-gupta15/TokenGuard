@@ -5,16 +5,20 @@ import type { Config } from './config.js';
 import type { Logger } from './logger.js';
 import { jsonBody } from './middleware/bodyLimit.js';
 import { rejectWhileDraining, type DrainState } from './middleware/draining.js';
-import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
+import { errorHandlerWith, notFoundHandler } from './middleware/errorHandler.js';
+import type { ErrorReporter } from './observability/sentry.js';
 import { requestId } from './middleware/requestId.js';
+import { webProxyClient } from './middleware/webProxyClient.js';
 import { requestLogger } from './middleware/requestLogger.js';
 import { healthRouter, type ComponentCheck } from './routes/health.js';
 
 export interface AppDeps {
-  config: Pick<Config, 'BODY_LIMIT' | 'CORS_ORIGINS' | 'TRUST_PROXY' | 'READY_CHECK_TIMEOUT_MS'>;
+  config: Pick<Config, 'BODY_LIMIT' | 'CORS_ORIGINS' | 'TRUST_PROXY' | 'WEB_PROXY_SECRET' | 'READY_CHECK_TIMEOUT_MS'>;
   logger: Logger;
   checks: ComponentCheck[];
   drain: DrainState;
+  /** Receives unexpected (500) errors, e.g. Sentry. */
+  reportError?: ErrorReporter;
   /** Extra routes mounted after body parsing (used by tests; API routes join here in later phases). */
   routes?: Router[];
 }
@@ -24,6 +28,7 @@ export function createApp(deps: AppDeps): Express {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', config.TRUST_PROXY);
+  app.use(webProxyClient(config.WEB_PROXY_SECRET));
 
   app.use(requestId());
   app.use(requestLogger(logger));
@@ -40,6 +45,6 @@ export function createApp(deps: AppDeps): Express {
   for (const router of deps.routes ?? []) app.use(router);
 
   app.use(notFoundHandler);
-  app.use(errorHandler);
+  app.use(errorHandlerWith(deps.reportError));
   return app;
 }

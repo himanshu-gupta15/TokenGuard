@@ -3,6 +3,7 @@ import { ArrowRight, Gauge, GitBranch, Layers, Lock, Route, ShieldCheck } from "
 import { CodeBlock } from "@/components/code-block";
 import { SavingsDemo } from "@/components/savings-demo";
 import { Button } from "@/components/ui/button";
+import { demoConfig } from "@/lib/demo";
 
 const SNIPPET = `import OpenAI from "openai";
 
@@ -25,7 +26,8 @@ const FEATURES = [
   { icon: ShieldCheck, title: "Your keys or ours", body: "Bring your own OpenAI, Groq, OpenRouter or Gemini keys, stored encrypted with AES-256-GCM. Gateway overhead: 1 ms median." },
 ];
 
-export default function LandingPage() {
+export default async function LandingPage() {
+  const demo = await demoConfig();
   return (
     <>
       <section className="mx-auto grid max-w-6xl gap-10 px-4 py-16 md:grid-cols-2 md:py-24">
@@ -41,7 +43,12 @@ export default function LandingPage() {
                 Start free <ArrowRight aria-hidden />
               </Link>
             </Button>
-            <Button size="lg" variant="outline" asChild>
+            {demo ? (
+              <Button size="lg" variant="outline" asChild>
+                <Link href="/demo">Try it live</Link>
+              </Button>
+            ) : null}
+            <Button size="lg" variant={demo ? "ghost" : "outline"} asChild>
               <Link href="/docs">Read the quickstart</Link>
             </Button>
           </div>

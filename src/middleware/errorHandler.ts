@@ -41,10 +41,25 @@ export function toApiError(err: unknown): ApiError {
   return errors.internal();
 }
 
-export const errorHandler: ErrorRequestHandler = (err: unknown, req, res, _next) => {
+/** Handles errors; unexpected ones (5xx that are not deliberate ApiErrors) also go to `report`. */
+export function errorHandlerWith(report?: (err: unknown, req: Parameters<ErrorRequestHandler>[1]) => void): ErrorRequestHandler {
+  return (err, req, res, next) => handle(err, req, res, next, report);
+}
+
+export const errorHandler: ErrorRequestHandler = (err, req, res, next) => handle(err, req, res, next, undefined);
+
+function handle(err: unknown, req: Parameters<ErrorRequestHandler>[1], res: Parameters<ErrorRequestHandler>[2], _next: unknown, report: ((err: unknown, req: Parameters<ErrorRequestHandler>[1]) => void) | undefined): void {
   const apiError = toApiError(err);
   if (apiError.status >= 500) {
     req.log.error({ err }, 'request failed');
+    // A deliberate 503 (a datastore or provider is down) is an outage, not a bug: logs and /ready cover it.
+    if (report && !(err instanceof ApiError && apiError.status !== 500)) {
+      try {
+        report(err, req);
+      } catch {
+        // Reporting must never break the response.
+      }
+    }
   } else {
     req.log.debug({ code: apiError.code }, 'request rejected');
   }
@@ -57,7 +72,7 @@ export const errorHandler: ErrorRequestHandler = (err: unknown, req, res, _next)
   }
   for (const [name, value] of Object.entries(apiError.headers)) res.setHeader(name, value);
   res.status(apiError.status).json(apiError.toBody());
-};
+}
 
 /** Unknown routes return an OpenAI-style 404 instead of Express's HTML page. */
 export const notFoundHandler: RequestHandler = (req, _res, next) => {

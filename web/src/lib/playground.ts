@@ -9,11 +9,24 @@ export interface PlaygroundHandlers {
   onStreamError: (message: string) => void;
 }
 
-/** Streams one playground request. Throws ApiError if the request is refused before streaming. */
-export async function streamPlayground(orgId: string, body: { model: string; messages: ChatMessage[]; temperature?: number }, handlers: PlaygroundHandlers, signal: AbortSignal): Promise<void> {
-  const res = await fetch(`/api/app/orgs/${orgId}/playground/chat`, {
+export interface PlaygroundRequest {
+  model: string;
+  messages: ChatMessage[];
+  temperature?: number;
+}
+
+export type PlaygroundStream = (body: PlaygroundRequest, handlers: PlaygroundHandlers, signal: AbortSignal) => Promise<void>;
+
+/** Streams one playground request for an org (signed in). Throws ApiError if refused before streaming. */
+export const streamPlayground = (orgId: string): PlaygroundStream => (body, handlers, signal) => streamChat(`/api/app/orgs/${orgId}/playground/chat`, { "x-csrf-token": csrfToken() }, body, handlers, signal);
+
+/** Streams one request to the public demo (no sign-in). */
+export const streamDemo: PlaygroundStream = (body, handlers, signal) => streamChat("/api/demo/chat", {}, body, handlers, signal);
+
+async function streamChat(url: string, extraHeaders: Record<string, string>, body: PlaygroundRequest, handlers: PlaygroundHandlers, signal: AbortSignal): Promise<void> {
+  const res = await fetch(url, {
     method: "POST",
-    headers: { "content-type": "application/json", accept: "text/event-stream", "x-csrf-token": csrfToken() },
+    headers: { "content-type": "application/json", accept: "text/event-stream", ...extraHeaders },
     body: JSON.stringify(body),
     credentials: "same-origin",
     signal,

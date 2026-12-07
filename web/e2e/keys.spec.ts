@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { ownerWithOrg } from "./helpers";
 
 test("an API key is shown once, works against /v1, and stops working when revoked", async ({ page }) => {

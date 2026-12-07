@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { ownerWithOrg } from "./helpers";
 
 test("the playground streams an answer and explains what happened", async ({ page }) => {

@@ -30,6 +30,7 @@ import { adminRouter, catalog } from './routes/admin.js';
 import { chatHandler, chatRouter, type ChatDeps } from './routes/chat.js';
 import { isRoutingConfigured } from './routing/autoRouter.js';
 import { HeuristicClassifier } from './routing/classifier.js';
+import { demoRouter } from './routes/demo.js';
 import { embeddingsRouter } from './routes/embeddings.js';
 import { modelsRouter } from './routes/models.js';
 
@@ -40,6 +41,14 @@ export type GatewayConfig = Pick<
   | 'WEB_ORIGINS'
   | 'AUTH_RATE_LIMIT_PER_MINUTE'
   | 'INVITES_PER_HOUR'
+  | 'DEMO_MODE'
+  | 'DEMO_ORG_NAME'
+  | 'DEMO_MODELS'
+  | 'DEMO_RPM_PER_IP'
+  | 'DEMO_DAILY_PER_IP'
+  | 'DEMO_MAX_TOKENS'
+  | 'DEMO_MAX_PROMPT_CHARS'
+  | 'DEMO_MONTHLY_BUDGET_USD'
   | 'MASTER_KEY'
   | 'OPENAI_BASE_URL'
   | 'GROQ_BASE_URL'
@@ -320,6 +329,26 @@ export function createGateway(config: GatewayConfig, store: Store, keyCache: Key
     );
   } else if (config.FIREBASE_PROJECT_ID) {
     throw new Error('FIREBASE_PROJECT_ID is set but no accounts backend was given');
+  }
+  if (config.DEMO_MODE) {
+    routes.push(
+      demoRouter({
+        store,
+        rateLimiter: backends.rateLimiter,
+        chat: chatHandler(chatDeps),
+        logger,
+        webOrigins: config.WEB_ORIGINS,
+        limits: {
+          orgName: config.DEMO_ORG_NAME,
+          models: config.DEMO_MODELS,
+          rpmPerIp: config.DEMO_RPM_PER_IP,
+          dailyPerIp: config.DEMO_DAILY_PER_IP,
+          maxTokens: config.DEMO_MAX_TOKENS,
+          maxPromptChars: config.DEMO_MAX_PROMPT_CHARS,
+          monthlyBudgetUsd: config.DEMO_MONTHLY_BUDGET_USD,
+        },
+      }),
+    );
   }
   return { routes, authenticator, registry, secretBox, breaker, agent, prices, admission, usage, cache };
 }

@@ -83,8 +83,20 @@ export interface SeedResult {
   existingKeyPrefix: string | null;
 }
 
-export async function seed(store: Store, options: { secretBox: SecretBox; mock: boolean; now?: () => Date }): Promise<SeedResult> {
-  const now = options.now ?? (() => new Date());
+/**
+ * What `db:seed` may do in this environment. Production gets the model catalog and reference
+ * prices only (`--catalog-only`): never the dev tenant, a printed API key or mock models.
+ */
+export function seedMode(nodeEnv: string, args: string[]): { mode: 'full' | 'catalog' } | { error: string } {
+  const catalogOnly = args.includes('--catalog-only');
+  if (nodeEnv === 'production' && !catalogOnly) {
+    return { error: 'db:seed creates a dev tenant and key and is for development only. In production use --catalog-only (models and reference prices).' };
+  }
+  return { mode: catalogOnly ? 'catalog' : 'full' };
+}
+
+/** Upserts the model catalog and adds reference prices for models that have none. */
+export async function seedCatalog(store: Store, options: { mock: boolean }): Promise<{ models: number; prices: number }> {
   const models = options.mock ? [...CATALOG, ...MOCK_MODELS] : CATALOG;
   for (const model of models) await store.upsertModel(model);
 
@@ -97,6 +109,12 @@ export async function seed(store: Store, options: { secretBox: SecretBox; mock: 
     await store.addModelPrice({ provider: p.provider, upstreamModel: p.upstreamModel, inputPerMTok: p.input, outputPerMTok: p.output, effectiveFrom: SEED_PRICES_FROM });
     prices++;
   }
+  return { models: models.length, prices };
+}
+
+export async function seed(store: Store, options: { secretBox: SecretBox; mock: boolean; now?: () => Date }): Promise<SeedResult> {
+  const now = options.now ?? (() => new Date());
+  const { models, prices } = await seedCatalog(store, { mock: options.mock });
 
   if (options.mock) {
     await store.upsertProviderCredential({
@@ -108,7 +126,7 @@ export async function seed(store: Store, options: { secretBox: SecretBox; mock: 
 
   const existing = await store.findTenantByName(DEV_TENANT);
   const tenant = existing ?? (await store.createTenant(DEV_TENANT));
-  const base = { models: models.length, prices, tenantId: tenant.id, tenantCreated: !existing, tenantDisabled: tenant.status !== 'active' };
+  const base = { models, prices, tenantId: tenant.id, tenantCreated: !existing, tenantDisabled: tenant.status !== 'active' };
   if (base.tenantDisabled) return { ...base, newKey: null, existingKeyPrefix: null };
 
   const usable = (await store.listApiKeys(tenant.id)).find(

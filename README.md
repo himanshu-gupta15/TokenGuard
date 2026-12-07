@@ -2,7 +2,7 @@
 
 Open-source, OpenAI-compatible LLM gateway: point the official OpenAI SDK at TokenGuard by changing only `baseURL` and `apiKey`, and get caching, PII redaction, cost-aware routing, retries/fallbacks, rate limits and usage analytics.
 
-> **Status: phases 0–8 built** (gateway, plus the accounts backend for the web app; the web app itself is Phase 9). Everything below is implemented and tested: `npm test` runs the suite in memory, and `npm run test:db` runs it against real Postgres, Redis, ClickHouse, Qdrant and the Firebase Auth Emulator. Benchmark numbers come from runs on one laptop and are reproducible with the `bench:*` scripts.
+> **Status: phases 0–10 built**: the gateway, accounts, the web app and production readiness (deploy configs, security headers, error reporting, a public demo). Everything below is implemented and tested: `npm test` runs the suite in memory, and `npm run test:db` runs it against real Postgres, Redis, ClickHouse, Qdrant and the Firebase Auth Emulator. Benchmark numbers come from runs on one laptop and are reproducible with the `bench:*` scripts.
 
 ## Features
 
@@ -39,6 +39,12 @@ Open-source, OpenAI-compatible LLM gateway: point the official OpenAI SDK at Tok
   - an overview, a streaming **playground** that shows what happened (cache, provider, fallback, tier, latency, cost, and the redacted text the model saw);
   - API keys (shown once), usage logs, bring-your-own provider keys, team and settings;
   - a super-admin area (orgs, models with drag-and-drop route order, prices, platform usage).
+- **Production readiness**:
+  - deploy configs for Render or Railway (gateway) and Vercel (web), with migrations on every deploy;
+  - a step-by-step [deploy guide](docs/deploy.md) and a [Firebase checklist](docs/firebase-production.md);
+  - a nonce-based Content-Security-Policy, HSTS and other security headers on the web app;
+  - Sentry error reporting (optional) for both, scrubbed of keys, tokens and personal data;
+  - an optional public **demo** playground (`DEMO_MODE`) with strict per-IP limits.
 - **Operations**:
   - an admin API for tenants, keys, limits, prices, models, provider keys and cache purges;
   - `GET /admin/stats` for platform numbers;
@@ -283,7 +289,7 @@ Both sets were written by the same author as the classifier (the held-out set af
 
 | Area | Pages |
 | --- | --- |
-| Public | landing (savings demo and the `baseURL` snippet), pricing, docs (Node and Python quickstart), privacy, terms |
+| Public | landing (savings demo and the `baseURL` snippet), pricing, docs (Node and Python quickstart), privacy, terms, and the live demo (`/demo`, when the gateway has `DEMO_MODE` on) |
 | Sign-in | sign up, sign in (Google, GitHub, email), verify email (resend with a 60 s cooldown), forgot password, accept invite |
 | Customer app `/app/[org]` | overview (24h / 7d / 30d), playground, API keys, usage logs, provider keys, team, settings (with the audit log for admins) |
 | Super admin `/admin` | organizations (disable / enable), models and routes (drag-and-drop order), prices with history, platform usage |
@@ -300,7 +306,9 @@ Both sets were written by the same author as the classifier (the held-out set af
   - role limits and the last-owner rule;
   - org isolation;
   - super admin denied, then allowed;
-  - org and account deletion.
+  - org and account deletion;
+  - the public demo, signed out;
+  - security headers: a nonce on every script and the CSP, HSTS and frame headers on every page. Every e2e test also fails on any CSP violation in the browser console.
 - **Screenshots.** `npm run screenshots` in `web/` regenerates them:
 
 | | |
@@ -313,6 +321,7 @@ Both sets were written by the same author as the classifier (the held-out set af
 | ![Super admin: models](docs/screenshots/admin-models.png) | ![Super admin: prices](docs/screenshots/admin-prices.png) |
 | ![Super admin: organizations](docs/screenshots/admin-orgs.png) | ![Platform usage](docs/screenshots/admin-usage.png) |
 | ![Sign in](docs/screenshots/signin.png) | ![Overview on a phone](docs/screenshots/overview-mobile.png) |
+| ![Public demo](docs/screenshots/demo.png) | |
 
 More in [docs/screenshots/](docs/screenshots/): pricing, docs, privacy, terms, sign up, verify email, forgot password, invite, and dark versions of the main pages.
 
@@ -502,6 +511,7 @@ All config comes from environment variables, validated at startup; the server re
 ## Health and readiness
 
 - `GET /health`: always 200 while the process serves HTTP.
+- Web app `GET /healthz`: 200 when the web server is up and reaches the gateway, `503 degraded` otherwise. Use it for uptime monitors.
 - `GET /ready`: checks Redis, Postgres and Qdrant. `ready` (200), `degraded` (200, a non-critical component is down), `not_ready` (503, a component in `READY_CRITICAL_COMPONENTS` is down) or `draining` (503, shutting down).
 
 ## Errors
@@ -600,13 +610,99 @@ There are 184 labelled cases, including 59 tricky non-PII numbers (order ids, ti
 
 Prices: Llama 3.1 8B (cheap), GPT-4o mini (standard) and GPT-4o (strong). Perfect routing would save 31.9%. Both sets were written by the classifier's author, so treat these as upper bounds.
 
+## Deployment
+
+[docs/deploy.md](docs/deploy.md) walks through a production setup step by step. It covers every account and variable, and which services need a paid plan:
+
+| Piece | Host |
+| --- | --- |
+| Web app | Vercel |
+| Gateway | Render (`render.yaml`) or Railway |
+| Postgres | Neon |
+| Redis | Upstash |
+| Semantic cache | Qdrant Cloud |
+| Usage analytics | ClickHouse Cloud (no free tier) |
+| Errors | Sentry |
+| Auth | Firebase (see [docs/firebase-production.md](docs/firebase-production.md)) |
+
+- **Migrations on deploy.** The gateway image contains the Prisma CLI and the migrations. Render's `preDeployCommand` (`npm run db:migrate`) applies them before each release, and a failed migration stops the release.
+- **Seed in development only.** `npm run db:seed` creates a demo tenant and key, and refuses `NODE_ENV=production`. In production, `node dist/cli/seed.js --catalog-only` loads only the models and reference prices.
+- **Security headers (web).**
+  - Every page gets a Content-Security-Policy with a per-request nonce and `'strict-dynamic'`, set in `web/src/proxy.ts`. Scripts without the nonce don't run.
+  - `connect-src` and `frame-src` allow only Firebase Auth, the Sentry ingest host when configured, and the emulator in development.
+  - Also set: HSTS (two years, `preload`), `frame-ancestors 'none'` and `X-Frame-Options: DENY`, `nosniff`, a strict Referrer-Policy, a Permissions-Policy, and COOP `same-origin-allow-popups` (the Firebase sign-in popups need it).
+- **Security (gateway).**
+  - Helmet headers.
+  - CORS only for `CORS_ORIGINS`. In production, these and `WEB_ORIGINS` must be `https://`.
+  - `TRUST_PROXY` takes a hop count or proxy subnets; `true` is refused in production.
+  - The web app passes each browser's IP with a shared `WEB_PROXY_SECRET`, so per-IP limits see browsers rather than the web server.
+  - Secrets come only from the environment.
+- **Error reporting.**
+  - Set `SENTRY_DSN` (gateway, web server) and `NEXT_PUBLIC_SENTRY_DSN` (browser) to send unexpected errors to Sentry. Only 500s are reported.
+  - Events carry no request bodies, headers, cookies, query strings, IPs, user data or breadcrumbs. Keys, tokens, JWTs, emails and card numbers are replaced in messages and exception values.
+  - Without a DSN, the SDK is not loaded at all (the browser bundle loads it on demand).
+
+## Public demo
+
+With `DEMO_MODE=true`, the website's `/demo` page offers a playground that works without signing in. "Try it live" appears on the landing page.
+
+Its limits are strict, and each is a `DEMO_*` variable:
+- per-IP requests per minute (5) and per day (30);
+- a model allowlist (default `auto`);
+- `max_tokens` (256);
+- a cap on conversation length (2,000 characters);
+- the demo org's monthly budget ($5).
+
+What the demo accepts and how it runs:
+- **Input.** Only user and assistant text messages are accepted. System prompts, tools and every other parameter are dropped, and the gateway rebuilds the request from the checked fields.
+- **Redaction.** PII redaction is always on.
+- **Where it runs.** Demo traffic runs through the normal chat handler on its own organization ("Public demo", created on first use). It has its own cache and usage, so it never touches another org's.
+- **Who can call it.** Requests must carry the web app's `Origin`, so other websites cannot use the demo from their visitors' browsers. Scripts can forge the header; for them, the per-IP limits and the budget are what bound use.
+- **Privacy.** IPs are hashed before they are used as rate-limit keys or appear in usage events.
+- **Fails closed.** If Redis is down, the demo refuses requests (503) rather than becoming an unlimited free proxy.
+- **Kill switch.** Disabling the demo org in `/admin` stops the demo at once.
+
+| Endpoint | |
+| --- | --- |
+| `GET /api/demo` | the limits (404 when the demo is off) |
+| `POST /api/demo/chat` | `{model, messages, temperature?, max_tokens?}`, always streamed, ending with the same `tokenguard` event as the playground |
+
+## Production checklist
+
+Before going live (details in [docs/deploy.md](docs/deploy.md)):
+
+- [ ] `ADMIN_TOKEN`, `MASTER_KEY` and `WEB_PROXY_SECRET` are freshly generated (`openssl rand -hex 32`). They are stored in the hosts' environment and a password manager, and nowhere in git. `MASTER_KEY` is backed up: losing it loses every stored provider key.
+- [ ] Gateway: `NODE_ENV=production` and `TRUST_PROXY=1` (one load balancer). `WEB_ORIGINS` is the https web origin, and `WEB_PROXY_SECRET` is the same on both sides.
+- [ ] The gateway's first deploy ran the migrations (pre-deploy command), and `node dist/cli/seed.js --catalog-only` loaded the catalog. Prices are checked against the providers' current pages.
+- [ ] Gateway-wide provider keys are stored (`PUT /admin/provider-credentials/{provider}`), or the plan is that every org brings its own.
+- [ ] Firebase ([checklist](docs/firebase-production.md)):
+  - authorized domains contain the web domain and not `localhost`;
+  - Google and GitHub providers are on (GitHub OAuth app callback set);
+  - email templates and sender domain are set;
+  - the password policy is set;
+  - App Check has been considered.
+- [ ] `FIREBASE_SERVICE_ACCOUNT_JSON` is only in the gateway's environment; the downloaded key file is deleted.
+- [ ] Web: `GATEWAY_URL` is the gateway's https URL, and the `NEXT_PUBLIC_FIREBASE_*` values come from the production project. `NEXT_PUBLIC_FIREBASE_AUTH_EMULATOR_HOST` is **not** set.
+- [ ] You are super admin (`node dist/cli/superadmin.js you@example.com`), and nobody else is.
+- [ ] Sentry DSNs are set on both, and a test error shows up without personal data. This step is optional.
+- [ ] Uptime monitors are on the gateway's `/ready` and the web app's `/healthz`.
+- [ ] Redis has eviction off; Postgres and ClickHouse backups are on (check your plans).
+- [ ] If the demo is on: `DEMO_MODELS` lists cheap models only, and the demo budget is one you are happy to lose.
+- [ ] `securityheaders.com` on the web domain shows the CSP and HSTS. Submit the domain to the HSTS preload list only once every subdomain serves https.
+- [ ] Vercel Hobby is non-commercial only: a paid product needs Vercel Pro (or another host for `web/Dockerfile`).
+
 ## Known limitations
 
 - **One process tops out at about 4.6k req/s** on a laptop (see Benchmarks). Past that, latency grows from event-loop queueing. Run several replicas behind a load balancer; nothing in the gateway is per-instance except the circuit breaker state.
 - **`gateway_overhead_ms` does not include event-loop queueing.** The clock starts when Express hands over the request. Under CPU saturation the client sees more delay than the overhead percentiles show.
 - **Stats percentiles are exact.** ClickHouse `quantilesExact` holds the latencies of the whole window in memory, which is fine for millions of rows. For much larger windows, switch to `quantilesTDigest`.
 - **The admin API has one token, with no users or roles.** Anyone with it can change every tenant; keep it for automation and use the web app's super-admin area (signed-in, audited per user) for people.
-- **The web app trusts the last `X-Forwarded-For` entry** for the gateway's per-IP sign-in limits. Behind Vercel or a proxy that sets that header this is the real client address. A self-hosted `next start` exposed directly keeps a header sent by the client, so per-IP limits can be dodged there: put a proxy in front.
+- **The web app trusts the last `X-Forwarded-For` entry** as the browser's address, which it passes to the gateway's per-IP limits (with `WEB_PROXY_SECRET`). Behind Vercel or a proxy that sets that header, this is the real client address. A self-hosted `next start` exposed directly keeps a header sent by the client, so per-IP limits can be dodged there: put a proxy in front.
+- **Per-IP demo limits can be spread over many IPs.** Someone with many addresses gets more demo requests; the demo org's monthly budget is the hard cap on what the demo can cost. A shared IP (an office, a mobile carrier) shares one allowance.
+- **Two gateway instances starting the demo at the same moment can each create a "Public demo" org.** Each instance creates the org once, on its first demo request, and later finds it by name. A duplicate is harmless (it has the same limits) and can be disabled in `/admin`; create the org once before scaling out to avoid it.
+- **The gateway image is larger** (about 940 MB, up from 740 MB) because it includes the Prisma CLI, so the same image can run migrations before a release.
+- **App Check is not wired in.** Firebase's sign-up and sign-in endpoints are protected by Firebase's own abuse limits and the gateway's per-IP session limit, not by App Check. [docs/firebase-production.md](docs/firebase-production.md) describes how to add it.
+- **Sentry is off unless configured, and has no performance tracing.** Error events are scrubbed by pattern; a secret in an unusual format inside an error message could get through. Errors are only reported as 500s, so a provider outage handled as a 502/503 is not reported (it is in the logs and usage events).
 - **Playground usage is attributed to the user, not a key.** It appears in usage logs with the key prefix `playground` and counts against the org's budget and per-user rate limits like any request.
 - **Usage logs and charts lag by about a second.** Usage is written in batches (`USAGE_FLUSH_INTERVAL_MS`); the logs page has a Refresh button and the overview refreshes every 30 s.
 - **Firebase web config is compiled into the web build** (`NEXT_PUBLIC_*`). Changing the Firebase project means rebuilding the web image; this config is public by design, not a secret.

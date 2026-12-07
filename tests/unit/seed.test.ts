@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CATALOG, MOCK_MODELS, SEED_PRICES, seed } from '../../src/cli/seedData.js';
+import { CATALOG, DEV_TENANT, MOCK_MODELS, SEED_PRICES, seed, seedCatalog, seedMode } from '../../src/cli/seedData.js';
 import { SecretBox } from '../../src/crypto/secretBox.js';
 import { MemoryStore } from '../../src/db/memoryStore.js';
 
@@ -73,5 +73,23 @@ describe('seed', () => {
     await seed(store, { secretBox, mock: false });
     expect(store.models.size).toBe(CATALOG.length);
     expect(store.credentials).toHaveLength(0);
+  });
+});
+
+describe('seed modes', () => {
+  it('refuses the dev tenant and key in production; allows the catalog only', () => {
+    expect(seedMode('production', [])).toEqual({ error: expect.stringMatching(/development only/) });
+    expect(seedMode('production', ['--catalog-only'])).toEqual({ mode: 'catalog' });
+    expect(seedMode('development', [])).toEqual({ mode: 'full' });
+    expect(seedMode('development', ['--catalog-only'])).toEqual({ mode: 'catalog' });
+  });
+
+  it('a catalog-only run creates no tenant, key or mock models', async () => {
+    const store = new MemoryStore();
+    const result = await seedCatalog(store, { mock: false });
+    expect(result.models).toBe(CATALOG.length);
+    expect(await store.findTenantByName(DEV_TENANT)).toBeNull();
+    expect((await store.listModels()).some((m) => m.id.startsWith('mock'))).toBe(false);
+    expect((await seedCatalog(store, { mock: false })).prices).toBe(0);
   });
 });

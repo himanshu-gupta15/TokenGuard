@@ -244,3 +244,47 @@ Choices not fixed by the spec, each with a one-line reason. Newest at the bottom
 - **`cacheComponents` is off.** Every app page depends on the session, so nothing is prerendered across users. Public pages are static.
 - **Screenshots come from a script** (`npm run screenshots`): Playwright builds a realistic org through the UI and captures each page, light and dark. They stay up to date with one command instead of being hand-made.
 
+
+## Phase 10 – Production readiness
+
+- **Managed services, chosen per piece.** The web app is on Vercel (Next.js native), and the gateway is a Docker service on Render (a Blueprint in `render.yaml`) or Railway. The datastores are Neon, Upstash, Qdrant Cloud and ClickHouse Cloud. Nothing is deployed from this repository: that needs the owner's accounts. `docs/deploy.md` says which pieces need a paid plan:
+  - ClickHouse has no free tier;
+  - Render's free instances sleep;
+  - Vercel Hobby is non-commercial only.
+- **Migrations run before each release, from the release image.** The Prisma CLI moved to production dependencies, and the image carries `prisma/` and `prisma.config.ts`. Render's `preDeployCommand` (`npm run db:migrate`) therefore runs the migrations that ship with the code being released, and a failure stops the release. The image grows from about 740 MB to 940 MB. A separate migration image was the alternative, but Render runs the pre-deploy command in the service's own image. The new image was checked by applying every migration to an empty database from inside the container.
+- **The seed refuses production; `--catalog-only` doesn't.** A production database should never get the demo tenant and key. It does need the model catalog and reference prices, so that part runs alone.
+- **CSP with a per-request nonce and `'strict-dynamic'`,** set in `proxy.ts`.
+  - Next.js adds the nonce to its own scripts when it finds it in the request's CSP header.
+  - `'strict-dynamic'` lets those scripts load their chunks; host allowlists for scripts are brittle and bypassable.
+  - Styles allow `'unsafe-inline'`: Radix and the theme script set inline styles, and style injection is a much smaller risk than script injection.
+  - The builder is a pure function with unit tests, and every e2e test fails on a CSP violation in the console. That check caught nothing because nothing was wrong, and a probe with an inline handler proved it trips.
+  - `upgrade-insecure-requests` is left out in development and with the emulator (plain http).
+- **The browser's IP travels with a shared secret, not a hop count.** Browsers reach the gateway through the web app's server, so its load balancer sees only Vercel.
+  - Trusting two hops would let any direct API client forge its address.
+  - One hop would put every browser in one rate-limit bucket: that would already have been a production bug for the Phase 8 sign-in limit.
+  - Instead, the web proxy sends `X-TokenGuard-Client-IP` with `WEB_PROXY_SECRET`. The gateway accepts it only when the secret matches (compared in constant time over hashes) and the value is one IP, and strips both headers either way.
+  - Production refuses to start without the secret when the web app or the demo is on.
+- **`TRUST_PROXY=true` is refused in production** (Express then takes the leftmost `X-Forwarded-For` entry, which the client writes). The setting takes a hop count or subnets. In production, `CORS_ORIGINS` and `WEB_ORIGINS` must be https.
+- **Sentry: errors only, scrubbed twice.**
+  - Both SDKs start with Sentry's data collection switched off, no default integrations on the gateway (only the error handlers), no tracing and no breadcrumbs.
+  - `beforeSend` then removes:
+    - request bodies, cookies and headers;
+    - query strings and fragments (invite tokens are in fragments);
+    - user data.
+  - It also replaces keys, bearer tokens, JWTs, emails, card numbers and long digit runs in messages, exception values and extra data. Local variables are never collected (that integration is off).
+  - Only 500s are reported. A deliberate 503 (an outage the gateway handled) is an expected state, not a bug.
+  - Without a DSN nothing is initialized, and the browser SDK is a dynamic import that never loads.
+  - The tests run a local fake ingest server, check exactly what one event contains, and never contact Sentry.
+- **The demo is a separate route on top of the real chat handler.** Alternatives:
+  - a public API key, which would leak and could not be limited per visitor;
+  - a separate code path, which would not demo the real gateway.
+
+  `POST /api/demo/chat` rebuilds the request from validated fields only:
+  - user and assistant text;
+  - an allowlisted model;
+  - temperature from 0 to 1;
+  - `max_tokens` capped;
+  - always streamed.
+
+  Per-IP limits use the Redis limiter with the IP's hash as the key, and **fail closed**: unlike the API's `fail_open` default, an outage must not turn the demo into an unlimited proxy. The demo org is looked up on each request, so disabling it in `/admin` works as a kill switch. Its budget and PII settings are re-applied when the process first uses it, so they cannot drift.
+- **Health for uptime monitors.** The web app's `/healthz` reports whether it can reach the gateway, and the gateway's `/ready` reports its datastores. The CSP proxy skips `/healthz`, so a monitor's request is cheap.

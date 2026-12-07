@@ -17,6 +17,7 @@ import { FirebaseIdentity } from './accounts/identity.js';
 import { PrismaAccountsStore } from './accounts/prismaStore.js';
 import { createLifecycle, gracefulShutdown } from './lifecycle.js';
 import { createLogger } from './logger.js';
+import { initSentry } from './observability/sentry.js';
 
 function readConfig(): Config {
   try {
@@ -35,6 +36,15 @@ function main(): void {
   const config = readConfig();
   const logger = createLogger({ level: config.LOG_LEVEL, pretty: config.LOG_PRETTY });
   const critical = new Set(config.READY_CRITICAL_COMPONENTS);
+  const sentry = initSentry(
+    {
+      dsn: config.SENTRY_DSN,
+      environment: config.SENTRY_ENVIRONMENT ?? config.NODE_ENV,
+      // Render and Railway expose the deployed commit.
+      release: process.env.RENDER_GIT_COMMIT ?? process.env.RAILWAY_GIT_COMMIT_SHA,
+    },
+    logger,
+  );
 
   const redis = createRedis(config.REDIS_URL, logger);
   const pgPool = createPgPool(config.DATABASE_URL, logger);
@@ -91,6 +101,7 @@ function main(): void {
     logger,
     drain: lifecycle,
     routes: gateway.routes,
+    reportError: sentry?.report,
     checks: [
       redisCheck(redis, critical.has('redis')),
       postgresCheck(pgPool, critical.has('postgres')),
@@ -129,6 +140,7 @@ function main(): void {
         // Writes buffered usage to ClickHouse, spilling the rest to Redis: must run before Redis closes.
         { name: 'usage-buffer', run: () => gateway.usage.close(Date.now() + 5_000) },
         { name: 'clickhouse', run: () => clickhouse.close() },
+        { name: 'sentry', run: () => sentry?.flush() ?? Promise.resolve() },
         {
           name: 'redis',
           // quit() waits for pending replies but rejects when disconnected; then just drop the socket.

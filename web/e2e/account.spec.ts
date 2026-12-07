@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { ownerWithOrg, signIn } from "./helpers";
 
 test("deleting the account signs out and the sign-in is gone", async ({ page }) => {

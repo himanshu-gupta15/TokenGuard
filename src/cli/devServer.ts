@@ -55,6 +55,11 @@ const config = loadConfig({
   ROUTING_STRONG_MODELS: 'mock-large',
   EMBEDDING_PROVIDER: 'mock',
   AUTH_RATE_LIMIT_PER_MINUTE: env.AUTH_RATE_LIMIT_PER_MINUTE ?? '600',
+  // The public demo is on, with limits loose enough for the e2e suite (all from 127.0.0.1).
+  DEMO_MODE: env.DEMO_MODE ?? 'true',
+  DEMO_MODELS: env.DEMO_MODELS ?? 'auto,mock-small',
+  DEMO_RPM_PER_IP: env.DEMO_RPM_PER_IP ?? '300',
+  DEMO_DAILY_PER_IP: env.DEMO_DAILY_PER_IP ?? '5000',
 });
 const logger = createLogger({ level: config.LOG_LEVEL, pretty: false });
 const store = new MemoryStore();

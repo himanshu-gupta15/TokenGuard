@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { ownerWithOrg, setSuperAdmin } from "./helpers";
 
 test("the super-admin area is a 404 until the claim is set", async ({ page }) => {

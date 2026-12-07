@@ -21,7 +21,16 @@ async function proxy(req: NextRequest): Promise<Response> {
     if (value) headers.set(name, value);
   }
   const client = clientAddress(req.headers.get("x-forwarded-for"));
-  if (client) headers.set("x-forwarded-for", client);
+  if (client) {
+    headers.set("x-forwarded-for", client);
+    // With the shared secret the gateway takes this as the client IP (its per-IP limits would
+    // otherwise see only this server). Never sent without the secret: it would be ignored.
+    const secret = process.env.WEB_PROXY_SECRET;
+    if (secret) {
+      headers.set("x-tokenguard-proxy-secret", secret);
+      headers.set("x-tokenguard-client-ip", client);
+    }
+  }
   const hasBody = req.method !== "GET" && req.method !== "HEAD";
   let upstream: Response;
   try {

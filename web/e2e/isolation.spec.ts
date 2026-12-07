@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixtures";
 import { createUser, ownerWithOrg, signIn } from "./helpers";
 
 test("another org's pages and API are a 404", async ({ browser }) => {

@@ -207,7 +207,10 @@ export function defineAccountsContract(name: string, setup: () => Promise<Accoun
         await invite(tenantId, 'twice@example.com', 'h-twice');
         const u = await user('twice', 'twice@example.com');
         const results = await Promise.all([code(accounts.acceptInvite('h-twice', u, new Date())), code(accounts.acceptInvite('h-twice', u, new Date()))]);
-        expect(results.sort()).toEqual(['invite_invalid', 'ok']);
+        // Exactly one wins. The loser is refused as invite_invalid (it saw the invite used) or, if
+        // it read the invite just before the winner committed, as already_member.
+        expect(results.filter((r) => r === 'ok')).toHaveLength(1);
+        expect(['invite_invalid', 'already_member']).toContain(results.find((r) => r !== 'ok'));
         expect((await accounts.listMembers(tenantId)).filter((m) => m.userId === u.id)).toHaveLength(1);
         expect(await code(accounts.acceptInvite('h-twice', u, new Date()))).toBe('invite_invalid');
       });
