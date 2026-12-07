@@ -126,7 +126,7 @@ export function computeStats(all: UsageEvent[], query: StatsQuery): UsageStats {
     (e) => e.provider,
     (list, provider) => ({ provider, requests: list.length, errors: list.filter(isError).length, error_rate: rate(list.filter(isError).length, list.length) }),
   )
-    .filter((p) => p.provider !== '')
+    .filter((p) => p.provider !== '' && p.provider !== 'cache')
     .sort((a, b) => b.requests - a.requests || a.provider.localeCompare(b.provider));
   const routeTiers = group(
     (e) => e.route_tier,

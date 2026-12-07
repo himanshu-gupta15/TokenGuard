@@ -170,7 +170,7 @@ export async function clickhouseStats(client: ClickHouseClient, query: StatsQuer
            quantilesExactIf(0.5, 0.95, 0.99)(gateway_overhead_ms, status = 'ok') AS overhead
          FROM usage_events WHERE ${where}`),
     run(`SELECT provider, count() AS requests, countIf(${isError}) AS errors FROM usage_events
-         WHERE ${where} AND provider != '' GROUP BY provider ORDER BY requests DESC, provider`),
+         WHERE ${where} AND provider NOT IN ('', 'cache') GROUP BY provider ORDER BY requests DESC, provider`),
     run(`SELECT route_tier AS tier, count() AS requests FROM usage_events
          WHERE ${where} AND route_tier != '' GROUP BY tier ORDER BY requests DESC, tier`),
     run(`SELECT requested_model AS model, count() AS requests, toString(sum(cost_usd)) AS cost FROM usage_events

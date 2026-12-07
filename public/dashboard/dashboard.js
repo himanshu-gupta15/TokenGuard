@@ -11,6 +11,7 @@
   const int = new Intl.NumberFormat('en-US');
   const pct = (x) => `${(x * 100).toFixed(x > 0 && x < 0.001 ? 2 : 1)}%`;
   const usd = (x) => (x >= 1 || x === 0 ? `$${x.toFixed(2)}` : `$${x.toPrecision(3)}`);
+  const plural = (n, word) => `${int.format(n)} ${word}${n === 1 ? '' : 's'}`;
   const ms = (x) => `${int.format(Math.round(x))} ms`;
   const bucketName = (s) => (s >= 86400 ? 'day' : s >= 3600 ? `${s / 3600} h` : `${s / 60} min`);
 
@@ -55,10 +56,12 @@
     return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`;
   }
 
-  function niceMax(v) {
+  /** A round tick step (1, 2, 5 × 10^n) so four steps cover v. */
+  function niceStep(v) {
     if (v <= 0) return 1;
-    const p = 10 ** Math.floor(Math.log10(v));
-    return [1, 2, 2.5, 5, 10].map((m) => m * p).find((m) => m >= v);
+    const raw = v / 4;
+    const p = 10 ** Math.floor(Math.log10(raw));
+    return Math.max(1, [1, 2, 5, 10].map((m) => m * p).find((m) => m >= raw));
   }
 
   function drawTimeline(stats) {
@@ -70,13 +73,14 @@
     const left = 44;
     const bottom = 22;
     const points = stats.timeline;
-    const max = niceMax(Math.max(0, ...points.map((p) => p.requests)));
+    const step = niceStep(Math.max(0, ...points.map((p) => p.requests)));
+    const max = step * 4;
     const svg = el('svg', { viewBox: `0 0 ${width} ${height}`, role: 'img', 'aria-label': `Requests per ${bucketName(stats.bucket_seconds)}` });
     const plotH = height - bottom - 8;
     const y = (v) => 8 + plotH - (v / max) * plotH;
 
     for (let i = 0; i <= 4; i++) {
-      const v = (max / 4) * i;
+      const v = step * i;
       svg.append(el('line', { class: 'grid', x1: left, x2: width, y1: y(v), y2: y(v) }));
       const label = el('text', { class: 'axis', x: left - 6, y: y(v) + 4, 'text-anchor': 'end' });
       label.textContent = int.format(Math.round(v));
@@ -120,7 +124,7 @@
     $('t-requests').textContent = int.format(t.requests);
     $('t-tokens').textContent = `${int.format(t.prompt_tokens)} in · ${int.format(t.completion_tokens)} out tokens`;
     $('t-errors').textContent = pct(t.error_rate);
-    $('t-errors-sub').textContent = `${int.format(t.errors)} errors · ${int.format(t.rejected)} rejected · ${int.format(t.fallbacks)} fallbacks`;
+    $('t-errors-sub').textContent = `${plural(t.errors, 'error')} · ${int.format(t.rejected)} rejected · ${plural(t.fallbacks, 'fallback')}`;
     $('t-cache').textContent = pct(t.cache_hit_rate);
     $('t-cache-sub').textContent = `${int.format(t.cache_hits_exact)} exact · ${int.format(t.cache_hits_semantic)} semantic of ${int.format(t.cache_lookups)} lookups`;
     $('t-cost').textContent = usd(t.cost_usd);

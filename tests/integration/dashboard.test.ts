@@ -59,6 +59,27 @@ describe('GET /admin/stats', () => {
     expect(text).not.toContain(gw.apiKey);
   });
 
+  it('a failed request counts against the provider that failed; cache hits are not a provider', async () => {
+    const fail = await request(gw.app)
+      .post('/v1/chat/completions')
+      .set('Authorization', `Bearer ${gw.apiKey}`)
+      .send({ model: 'mock-small', messages: [{ role: 'user', content: 'x' }], mock: { scenario: 'error', status: 400 } });
+    expect(fail.status).toBe(400);
+    const allFail = await request(gw.app)
+      .post('/v1/chat/completions')
+      .set('Authorization', `Bearer ${gw.apiKey}`)
+      .send({ model: 'chain-to-gemini', messages: [{ role: 'user', content: 'x' }], mock: { scenario: 'error', status: 400 } });
+    expect(allFail.status).toBe(400);
+    await gw.usageEvents(2);
+    const events = await gw.usageEvents(2);
+    expect(events.map((e) => [e.provider, e.final_model, e.status])).toEqual([
+      ['mock', '', 'error'],
+      ['mock', '', 'error'],
+    ]);
+    const res = await stats();
+    expect(res.body.providers).toEqual([{ provider: 'mock', requests: 2, errors: 2, error_rate: 1 }]);
+  });
+
   it('filters by tenant; an unknown tenant is a 404', async () => {
     const other = await gw.store.createTenant('other');
     const otherKey = await gw.newKey({ tenantId: other.id });

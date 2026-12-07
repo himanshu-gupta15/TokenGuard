@@ -80,6 +80,7 @@ export function defineStatsContract(name: string, setup: () => Promise<StatsHarn
         usageEvent({ timestamp: at(1), provider: 'groq', requested_model: 'auto', route_tier: 'cheap', cost_usd: 0.0001 }),
         usageEvent({ timestamp: at(1), provider: 'openai', requested_model: 'auto', route_tier: 'strong', cost_usd: 0.005 }),
         usageEvent({ timestamp: at(1), provider: '', requested_model: 'big', status: 'rejected', cost_usd: 0 }),
+        usageEvent({ timestamp: at(1), provider: 'cache', requested_model: 'big', cache_status: 'hit-exact', cost_usd: 0 }),
       ]);
       const s = await h.source.stats(hour());
       expect(s.providers).toEqual([
@@ -91,7 +92,7 @@ export function defineStatsContract(name: string, setup: () => Promise<StatsHarn
         { tier: 'strong', requests: 1 },
       ]);
       expect(s.models.map((m) => m.model)).toEqual(['big', 'auto']);
-      expect(s.models[0]).toEqual({ model: 'big', requests: 3, cost_usd: 0.01 });
+      expect(s.models[0]).toEqual({ model: 'big', requests: 4, cost_usd: 0.01 });
       expect(s.models[1]?.cost_usd).toBeCloseTo(0.0052, 9);
     });
 

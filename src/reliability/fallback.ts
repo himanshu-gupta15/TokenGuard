@@ -33,6 +33,18 @@ export interface RouteLog {
   attempts: number;
 }
 
+/**
+ * The provider of the last route that was actually called (not skipped), or '' if none was.
+ * A failed request is charged to it in usage events, so per-provider error rates see failures.
+ */
+export function lastCalledProvider(routes: RouteLog[]): string {
+  for (let i = routes.length - 1; i >= 0; i--) {
+    const r = routes[i];
+    if (r && r.attempts > 0) return r.provider;
+  }
+  return '';
+}
+
 export interface FallbackOptions<T> {
   modelId: string;
   candidates: CandidateRoute[];

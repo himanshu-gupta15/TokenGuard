@@ -41,7 +41,7 @@ import { piiTypesFor, redactChatRequest, restoreCompletion } from '../pii/chat.j
 import type { PiiType } from '../pii/detectors.js';
 import { PiiSession } from '../pii/session.js';
 import { ChunkRestorer } from '../pii/streamRestorer.js';
-import { FallbackError, runWithFallback, type FallbackSuccess, type RouteLog } from '../reliability/fallback.js';
+import { FallbackError, lastCalledProvider, runWithFallback, type FallbackSuccess, type RouteLog } from '../reliability/fallback.js';
 import type { RetryPolicy } from '../reliability/retry.js';
 import { GatewayTimeout, timeoutController } from '../reliability/timeouts.js';
 import { AUTO_MODEL, isRoutingConfigured, planAuto, routeHeaders, routingErrors, type AutoPlan, type TierModels } from '../routing/autoRouter.js';
@@ -271,7 +271,8 @@ class Outcome {
       key_prefix: this.auth.keyPrefix,
       requested_model: this.modelId,
       final_model: hit ? hit.upstreamModel : (this.upstreamModel ?? ''),
-      provider: hit ? 'cache' : (this.provider ?? ''),
+      // A failed request is charged to the last provider called (final_model stays '').
+      provider: hit ? 'cache' : (this.provider ?? lastCalledProvider(this.routes)),
       route_tier: this.routeTier ?? '',
       cache_status: this.cache?.status ?? 'none',
       similarity: this.cache?.similarity ?? null,

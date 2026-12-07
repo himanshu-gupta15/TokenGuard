@@ -26,7 +26,7 @@ import { PiiSession } from '../pii/session.js';
 import { postJson } from '../providers/http.js';
 import type { ProviderRegistry } from '../providers/registry.js';
 import { ProviderError, type ProviderTarget } from '../providers/types.js';
-import { FallbackError, runWithFallback, type FallbackSuccess } from '../reliability/fallback.js';
+import { FallbackError, lastCalledProvider, runWithFallback, type FallbackSuccess } from '../reliability/fallback.js';
 import type { RetryPolicy } from '../reliability/retry.js';
 import { timeoutController } from '../reliability/timeouts.js';
 import { parseEmbeddingsRequest, textInputs, type EmbeddingsRequest } from '../validation/embeddingsRequest.js';
@@ -149,9 +149,9 @@ export function embeddingsRouter(deps: EmbeddingsDeps): Router {
 
       let ticket: Ticket | null = null;
       let externalMs = 0;
-      const record = async (status: UsageStatus, errorCode: string | null, run?: FallbackSuccess<EmbeddingsResult>) => {
+      const record = async (status: UsageStatus, errorCode: string | null, run?: FallbackSuccess<EmbeddingsResult>, failedOn = '') => {
         try {
-          await recordUsage(req, auth, model.id, started, externalMs, status, errorCode, ticket, run, estimate, deps, pii);
+          await recordUsage(req, auth, model.id, started, externalMs, status, errorCode, ticket, run, estimate, deps, pii, failedOn);
         } catch (err) {
           req.log.error({ error: err instanceof Error ? err.message : String(err) }, 'usage accounting failed');
         }
@@ -202,7 +202,7 @@ export function embeddingsRouter(deps: EmbeddingsDeps): Router {
           await record('error', 'internal_error');
           throw err;
         }
-        await record(err.cancelled ? 'client_cancelled' : 'error', err.apiError.code);
+        await record(err.cancelled ? 'client_cancelled' : 'error', err.apiError.code, undefined, lastCalledProvider(err.routes));
         if (err.cancelled) return;
         throw err.apiError;
       } finally {
@@ -234,6 +234,7 @@ async function recordUsage(
   estimate: number,
   deps: EmbeddingsDeps,
   pii: PiiSession,
+  failedOn: string,
 ): Promise<void> {
   const latencyMs = Date.now() - started;
   const target = run?.target;
@@ -259,7 +260,7 @@ async function recordUsage(
     key_prefix: auth.keyPrefix,
     requested_model: modelId,
     final_model: target?.upstreamModel ?? '',
-    provider: target?.provider ?? '',
+    provider: target?.provider ?? failedOn,
     route_tier: '',
     cache_status: 'none',
     similarity: null,
