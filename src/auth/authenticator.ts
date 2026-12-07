@@ -10,6 +10,12 @@ export interface AuthContext {
   tenantId: string;
   keyPrefix: string;
   allowedModels: string[];
+  /** null = gateway defaults. */
+  rpmLimit: number | null;
+  tpmLimit: number | null;
+  /** USD per month; null = no limit. */
+  keyBudgetUsd: number | null;
+  tenantBudgetUsd: number | null;
 }
 
 export interface KeyLookup {
@@ -51,6 +57,10 @@ export function toCachedKey(record: KeyWithTenant): CachedKey {
     expiresAt: record.expiresAt ? record.expiresAt.getTime() : null,
     revoked: record.revokedAt !== null,
     tenantDisabled: record.tenantStatus !== 'active',
+    rpmLimit: record.rpmLimit,
+    tpmLimit: record.tpmLimit,
+    keyBudgetUsd: record.monthlyBudgetUsd,
+    tenantBudgetUsd: record.tenantBudgetUsd,
   };
 }
 
@@ -112,6 +122,10 @@ export class Authenticator {
       tenantId: entry.tenantId,
       keyPrefix: entry.prefix,
       allowedModels: entry.allowedModels,
+      rpmLimit: entry.rpmLimit,
+      tpmLimit: entry.tpmLimit,
+      keyBudgetUsd: entry.keyBudgetUsd,
+      tenantBudgetUsd: entry.tenantBudgetUsd,
     };
   }
 

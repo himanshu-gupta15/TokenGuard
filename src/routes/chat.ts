@@ -9,13 +9,23 @@
  * 4. Streams: fallback is possible only until the first chunk is forwarded. After that a
  *    failure is reported inside the stream (error event, then [DONE]).
  *
- * Every request ends with one "chat completion finished" log line (no prompt, no keys) that
- * Phase 3 turns into a usage event.
+ * 5. Admission (rate limits and budget reservation) happens once per request, after the
+ *    checks above and before the first provider call; retries and fallbacks do not repeat it.
+ *
+ * Every admitted request ends with exactly one Outcome.finish(): one "chat completion finished"
+ * log line (no prompt, no keys), the settlement of its rate-limit and budget reservations, and
+ * one usage event for ClickHouse.
  */
+import { randomUUID } from 'node:crypto';
 import type { Request, Response } from 'express';
 import { Router } from 'express';
+import type { Admission, Ticket } from '../accounting/admission.js';
+import { costMicros, microsToUsd, type PriceBook } from '../accounting/pricing.js';
 import { countTextTokens } from '../accounting/tokens.js';
-import type { Authenticator } from '../auth/authenticator.js';
+import type { UsageBuffer } from '../accounting/usageBuffer.js';
+import type { UsageStatus } from '../accounting/usageEvent.js';
+import type { AuthContext, Authenticator } from '../auth/authenticator.js';
+import type { ModelRoute } from '../db/store.js';
 import { ApiError } from '../errors.js';
 import { asyncHandler } from '../middleware/asyncHandler.js';
 import { getAuth, requireApiKey } from '../middleware/auth.js';
@@ -27,7 +37,7 @@ import type { CircuitBreaker } from '../reliability/circuitBreaker.js';
 import { FallbackError, runWithFallback, type FallbackSuccess, type RouteLog } from '../reliability/fallback.js';
 import type { RetryPolicy } from '../reliability/retry.js';
 import { GatewayTimeout, timeoutController } from '../reliability/timeouts.js';
-import { checkRoute, noRouteCanServe, requestNeeds } from '../routing/capabilities.js';
+import { checkRoute, noRouteCanServe, requestNeeds, type RequestNeeds } from '../routing/capabilities.js';
 import { SseWriter } from '../streaming/sseWriter.js';
 import { chunkText } from '../streaming/upstream.js';
 import { parseChatRequest, type ChatRequest } from '../validation/chatRequest.js';
@@ -52,6 +62,13 @@ export interface ChatDeps {
   random?: () => number;
   /** Lets graceful shutdown end open streams with a final error event. */
   streams?: StreamRegistry;
+  accounting: ChatAccounting;
+}
+
+export interface ChatAccounting {
+  admission: Admission;
+  prices: PriceBook;
+  usage: UsageBuffer;
 }
 
 export const modelErrors = {
@@ -65,12 +82,13 @@ export function isModelAllowed(allowedModels: string[], model: string): boolean 
   return allowedModels.length === 0 || allowedModels.includes(model);
 }
 
-type Status = 'ok' | 'client_cancelled' | 'error' | 'upstream_failed_midstream' | 'server_shutdown';
-
 const shuttingDown = () =>
   new ApiError(503, 'The server is shutting down; the response is incomplete. Please retry.', 'service_unavailable_error', 'server_shutting_down');
 
-/** Facts about one request, logged once at the end. Never holds prompts or keys. */
+/**
+ * Facts about one request. finish() runs once: it logs, settles the admission ticket and queues
+ * the usage event. Never holds prompts or keys, and never throws.
+ */
 class Outcome {
   provider: string | null = null;
   upstreamModel: string | null = null;
@@ -80,14 +98,24 @@ class Outcome {
   usage: { prompt_tokens: number; completion_tokens: number } | null = null;
   completionText = '';
   ttftMs: number | null = null;
+  ticket: Ticket | null = null;
+  /** Time spent waiting on providers and on the client; the rest is gateway overhead. */
+  private externalMs = 0;
+  private done = false;
   private readonly started = Date.now();
 
   constructor(
     private readonly req: Request,
+    private readonly auth: AuthContext,
     private readonly modelId: string,
     private readonly stream: boolean,
     private readonly promptEstimate: number,
+    private readonly accounting: ChatAccounting,
   ) {}
+
+  get finished(): boolean {
+    return this.done;
+  }
 
   fromRun(run: { routes: RouteLog[]; retries: number }, target?: ProviderTarget, position?: number): void {
     this.routes = run.routes;
@@ -103,12 +131,45 @@ class Outcome {
     this.ttftMs ??= Date.now() - this.started;
   }
 
-  finish(status: Status, errorCode: string | null = null): void {
-    // Provider-reported usage when we have it; otherwise a tokenizer estimate (only the tokens
-    // actually generated, so a cancelled stream bills only what was produced).
-    const estimated = this.usage === null;
-    const promptTokens = this.usage?.prompt_tokens ?? (status === 'ok' || this.completionText ? this.promptEstimate : 0);
+  /** Awaits `work` and counts the wait as provider/client time, not gateway overhead. */
+  async external<T>(work: Promise<T>): Promise<T> {
+    const started = performance.now();
+    try {
+      return await work;
+    } finally {
+      this.externalMs += performance.now() - started;
+    }
+  }
+
+  async finish(status: UsageStatus, errorCode: string | null = null): Promise<void> {
+    if (this.done) return;
+    this.done = true;
+    try {
+      await this.record(status, errorCode);
+    } catch (err) {
+      this.req.log.error({ error: err instanceof Error ? err.message : String(err) }, 'usage accounting failed');
+    }
+  }
+
+  private async record(status: UsageStatus, errorCode: string | null): Promise<void> {
+    const latencyMs = Date.now() - this.started;
+    // Provider-reported usage when we have it; otherwise a tokenizer estimate of only the tokens
+    // actually generated (a cancelled stream bills only what was produced; a request that
+    // produced nothing bills nothing).
+    const generated = status === 'ok' || this.completionText.length > 0;
+    const promptTokens = this.usage?.prompt_tokens ?? (generated ? this.promptEstimate : 0);
     const completionTokens = this.usage?.completion_tokens ?? countTextTokens(this.completionText);
+    const tokens = promptTokens + completionTokens;
+    const estimated = this.usage === null && tokens > 0;
+
+    let cost = 0;
+    let priceMissing = false;
+    if (this.provider && this.upstreamModel && tokens > 0) {
+      const quote = await this.accounting.prices.quote(this.provider, this.upstreamModel, new Date(this.started));
+      cost = costMicros(quote, promptTokens, completionTokens);
+      priceMissing = quote.missing;
+    }
+
     this.req.log.info(
       {
         status,
@@ -123,13 +184,60 @@ class Outcome {
         promptTokens,
         completionTokens,
         usageEstimated: estimated,
+        costUsd: microsToUsd(cost),
+        priceMissing,
         ttftMs: this.ttftMs,
-        latencyMs: Date.now() - this.started,
+        latencyMs,
       },
       'chat completion finished',
     );
+
+    if (this.ticket) await (tokens === 0 ? this.ticket.release() : this.ticket.settle(tokens, cost));
+
+    this.accounting.usage.add({
+      timestamp: new Date(this.started).toISOString(),
+      request_id: this.req.requestId,
+      tenant_id: this.auth.tenantId,
+      key_id: this.auth.keyId,
+      key_prefix: this.auth.keyPrefix,
+      requested_model: this.modelId,
+      final_model: this.upstreamModel ?? '',
+      provider: this.provider ?? '',
+      route_tier: '',
+      cache_status: 'none',
+      similarity: null,
+      prompt_tokens: promptTokens,
+      completion_tokens: completionTokens,
+      usage_estimated: estimated,
+      cost_usd: microsToUsd(cost),
+      cost_saved_usd: 0,
+      price_missing: priceMissing,
+      latency_ms: latencyMs,
+      ttft_ms: this.ttftMs,
+      gateway_overhead_ms: Math.max(0, Math.round(latencyMs - this.externalMs)),
+      status,
+      error_code: errorCode,
+      retries: this.retries,
+      fallback: this.fallback,
+      stream: this.stream,
+      pii_counts: {},
+    });
   }
 }
+
+/** Highest cost any candidate route could charge for this request (the budget reservation). */
+async function worstCaseCost(prices: PriceBook, candidates: { route: ModelRoute }[], promptTokens: number, outputTokens: number): Promise<number> {
+  let worst = 0;
+  const at = new Date();
+  for (const { route } of candidates) {
+    const quote = await prices.quote(route.provider, route.upstreamModel, at);
+    worst = Math.max(worst, costMicros(quote, promptTokens, outputTokens));
+  }
+  return worst;
+}
+
+/** Output tokens the request may produce: max output per choice times n (0 if unbounded). */
+const requestedOutput = (needs: RequestNeeds, request: ChatRequest): number => (needs.maxOutputTokens ?? 0) * (request.n ?? 1);
 
 function resultHeaders(run: FallbackSuccess<unknown>, droppedParams: string[]): Record<string, string> {
   const headers: Record<string, string> = {
@@ -206,7 +314,7 @@ export function chatRouter(deps: ChatDeps): Router {
       const deadline = timeoutController(timeouts.requestMs, 'request');
       const shutdown = new AbortController();
       const signal = AbortSignal.any([clientGone.signal, deadline.controller.signal, shutdown.signal]);
-      const outcome = new Outcome(req, model.id, request.stream === true, needs.promptTokens);
+      const outcome = new Outcome(req, auth, model.id, request.stream === true, needs.promptTokens, deps.accounting);
       const run = <T>(attempt: (target: ProviderTarget, signal: AbortSignal) => Promise<T>) =>
         runWithFallback({
           modelId: model.id,
@@ -222,10 +330,28 @@ export function chatRouter(deps: ChatDeps): Router {
         });
 
       try {
+        // Admission: once per request, never per retry or fallback.
+        const output = requestedOutput(needs, request);
+        try {
+          outcome.ticket = await deps.accounting.admission.admit({
+            auth,
+            // Unique even if a client reuses an x-request-id, so it cannot shrink its own window.
+            member: `${req.requestId}:${randomUUID().slice(0, 8)}`,
+            tokens: needs.promptTokens + output,
+            reserveMicros: await worstCaseCost(deps.accounting.prices, candidates, needs.promptTokens, output),
+          });
+        } catch (err) {
+          if (err instanceof ApiError) await outcome.finish('rejected', err.code);
+          throw err;
+        }
+        res.set(outcome.ticket.headers);
+
         if (request.stream === true) await streamCompletion(req, res, request, run, outcome, clientGone.signal, shutdown);
         else await completion(res, request, run, outcome);
       } finally {
         deadline.clear();
+        // Unexpected errors still settle the reservation and record the request.
+        if (!outcome.finished) await outcome.finish('error', 'internal_error');
       }
     }),
   );
@@ -235,18 +361,18 @@ export function chatRouter(deps: ChatDeps): Router {
   async function completion(res: Response, request: ChatRequest, run: Runner, outcome: Outcome): Promise<void> {
     let result: FallbackSuccess<{ body: ChatCompletion; droppedParams: string[] }>;
     try {
-      result = await run(async (target, signal) => {
+      result = await outcome.external(run(async (target, signal) => {
         const attempt = timeoutController(timeouts.attemptMs, 'attempt');
         try {
           return await deps.adapters[target.provider].chat(request, target, AbortSignal.any([signal, attempt.controller.signal]));
         } finally {
           attempt.clear();
         }
-      });
+      }));
     } catch (err) {
       if (!(err instanceof FallbackError)) throw err;
       outcome.fromRun(err);
-      outcome.finish(err.cancelled ? 'client_cancelled' : 'error', err.apiError.code);
+      await outcome.finish(err.cancelled ? 'client_cancelled' : 'error', err.apiError.code);
       if (err.cancelled) return;
       throw err.apiError;
     }
@@ -257,7 +383,7 @@ export function chatRouter(deps: ChatDeps): Router {
     else outcome.completionText = body.choices.map((c) => c.message.content ?? '').join('');
     if (droppedParams.length > 0) res.req.log.info({ provider: result.target.provider, droppedParams }, 'params dropped for provider');
     res.set(resultHeaders(result, droppedParams)).json(body);
-    outcome.finish('ok');
+    await outcome.finish('ok');
   }
 
   async function streamCompletion(
@@ -311,7 +437,7 @@ export function chatRouter(deps: ChatDeps): Router {
     // client has received no data, so failures can be retried or fall back.
     let result: FallbackSuccess<{ stream: ChatStream; first: ChatChunk; controller: AbortController }>;
     try {
-      result = await run(async (target, signal) => {
+      result = await outcome.external(run(async (target, signal) => {
         const controller = new AbortController();
         const attemptSignal = AbortSignal.any([signal, controller.signal]);
         const ttft = setTimeout(() => controller.abort(new GatewayTimeout('ttft')), timeouts.ttftMs);
@@ -323,7 +449,7 @@ export function chatRouter(deps: ChatDeps): Router {
         } finally {
           clearTimeout(ttft);
         }
-      });
+      }));
     } catch (err) {
       writer.stopHeartbeat();
       if (!(err instanceof FallbackError)) {
@@ -334,7 +460,7 @@ export function chatRouter(deps: ChatDeps): Router {
       }
       outcome.fromRun(err);
       if (shutdown.aborted && !clientGone.aborted) {
-        outcome.finish('server_shutdown', 'server_shutting_down');
+        await outcome.finish('server_shutdown', 'server_shutting_down');
         if (writer.committed) return writer.fail(shuttingDown());
         // Answer here rather than via the error handler: shutdown closes sockets as soon as this
         // stream reports it is finished.
@@ -342,7 +468,7 @@ export function chatRouter(deps: ChatDeps): Router {
         res.status(error.status).set({ Connection: 'close', 'Retry-After': '1' }).json(error.toBody());
         return;
       }
-      outcome.finish(err.cancelled ? 'client_cancelled' : 'error', err.apiError.code);
+      await outcome.finish(err.cancelled ? 'client_cancelled' : 'error', err.apiError.code);
       if (err.cancelled) return writer.end();
       if (!writer.committed) throw err.apiError; // nothing sent yet: a normal JSON error
       return writer.fail(err.apiError);
@@ -367,24 +493,24 @@ export function chatRouter(deps: ChatDeps): Router {
         }
         if (out) {
           outcome.firstToken();
-          await writer.data(out);
+          await outcome.external(writer.data(out));
         }
-        const next = await nextChunk(stream, timeouts.idleMs, controller);
+        const next = await outcome.external(nextChunk(stream, timeouts.idleMs, controller));
         if (next.done) break;
         chunk = next.value;
       }
-      await writer.done();
-      outcome.finish('ok');
+      await outcome.external(writer.done());
+      await outcome.finish('ok');
     } catch (raw) {
       if (clientGone.aborted) {
         req.log.info({ provider: result.target.provider }, 'client disconnected; upstream request aborted');
-        outcome.finish('client_cancelled', 'client_cancelled');
+        await outcome.finish('client_cancelled', 'client_cancelled');
         writer.end();
         return;
       }
       if (shutdown.aborted) {
         req.log.info({ provider: result.target.provider }, 'server shutting down; stream ended with an error event');
-        outcome.finish('server_shutdown', 'server_shutting_down');
+        await outcome.finish('server_shutdown', 'server_shutting_down');
         await writer.fail(shuttingDown());
         return;
       }
@@ -392,7 +518,7 @@ export function chatRouter(deps: ChatDeps): Router {
       if (raw.kind !== 'aborted' && raw.timeoutPhase !== 'request') deps.breaker.failure({ key: result.target.circuitKey, probe: false });
       req.log.warn({ provider: raw.provider, kind: raw.kind, status: raw.status, timeoutPhase: raw.timeoutPhase }, 'provider failed mid-stream');
       const apiError = midStreamError(raw);
-      outcome.finish('upstream_failed_midstream', apiError.code);
+      await outcome.finish('upstream_failed_midstream', apiError.code);
       await writer.fail(apiError);
     } finally {
       writer.stopHeartbeat();

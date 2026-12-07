@@ -1,4 +1,8 @@
+import { RedisBudgetStore } from './accounting/budget.js';
+import { RedisRateLimiter } from './accounting/rateLimiter.js';
+import { RedisSpillQueue } from './accounting/usageBuffer.js';
 import { createApp } from './app.js';
+import { ClickHouseUsageStore, clickhouseCheck, createClickHouse, ensureClickHouseSchema } from './db/clickhouse.js';
 import { ConfigError, loadConfig, type Config } from './config.js';
 import { createPgPool, postgresCheck } from './db/postgres.js';
 import { qdrantCheck } from './db/qdrant.js';
@@ -37,7 +41,28 @@ function main(): void {
     negativeSeconds: config.KEY_NEGATIVE_CACHE_TTL_SECONDS,
     blockSeconds: DEFAULT_BLOCK_SECONDS,
   });
-  const gateway = createGateway(config, new PrismaStore(prisma), keyCache, logger, { streams: lifecycle });
+  const clickhouseOptions = {
+    url: config.CLICKHOUSE_URL,
+    username: config.CLICKHOUSE_USER,
+    password: config.CLICKHOUSE_PASSWORD,
+    database: config.CLICKHOUSE_DATABASE,
+  };
+  const clickhouse = createClickHouse(clickhouseOptions);
+  const usageStore = new ClickHouseUsageStore(clickhouse, clickhouseOptions);
+  // Create the table now if ClickHouse is up; otherwise the first insert creates it. Never blocks startup.
+  ensureClickHouseSchema(clickhouseOptions).catch((err: unknown) => {
+    logger.warn({ error: err instanceof Error ? err.message : String(err) }, 'clickhouse schema not created yet; usage events are buffered');
+  });
+  const gateway = createGateway(config, new PrismaStore(prisma), keyCache, logger, {
+    streams: lifecycle,
+    accounting: {
+      rateLimiter: new RedisRateLimiter(redis),
+      budgets: new RedisBudgetStore(redis),
+      usageSink: usageStore,
+      spend: usageStore,
+      spill: new RedisSpillQueue(redis),
+    },
+  });
 
   const app = createApp({
     config,
@@ -48,6 +73,7 @@ function main(): void {
       redisCheck(redis, critical.has('redis')),
       postgresCheck(pgPool, critical.has('postgres')),
       qdrantCheck(config.QDRANT_URL, config.QDRANT_API_KEY, critical.has('qdrant')),
+      clickhouseCheck(clickhouse, critical.has('clickhouse')),
     ],
   });
 
@@ -76,9 +102,11 @@ function main(): void {
       logger,
       timeoutMs: config.SHUTDOWN_TIMEOUT_MS,
       hooks: [
-        // Phase 3 adds: flush usage buffer (must run before Redis closes).
         // Runs after the HTTP server drained, so no stream still needs a provider connection.
         { name: 'provider-connections', run: () => gateway.agent.close() },
+        // Writes buffered usage to ClickHouse, spilling the rest to Redis: must run before Redis closes.
+        { name: 'usage-buffer', run: () => gateway.usage.close(Date.now() + 5_000) },
+        { name: 'clickhouse', run: () => clickhouse.close() },
         {
           name: 'redis',
           // quit() waits for pending replies but rejects when disconnected; then just drop the socket.

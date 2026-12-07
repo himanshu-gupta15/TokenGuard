@@ -1,7 +1,7 @@
 /** Store behavior both MemoryStore and PrismaStore must have. */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { generateApiKey } from '../../src/crypto/apiKeys.js';
-import { NotFoundError, type ModelInput, type ModelRoute, type Store } from '../../src/db/store.js';
+import { ConflictError, NotFoundError, type ModelInput, type ModelRoute, type Store } from '../../src/db/store.js';
 
 const sealed = (n: number) => ({
   ciphertext: Buffer.from(`ct-${n}`),
@@ -42,6 +42,39 @@ export function defineStoreContract(name: string, setup: () => Promise<Store>) {
       expect(await store.getTenant(t.id)).toMatchObject({ status: 'disabled' });
       expect(await store.setTenantStatus('00000000-0000-4000-8000-000000000000', 'disabled')).toBeNull();
       expect(await store.getTenant('not-a-uuid')).toBeNull();
+    });
+
+    it('sets tenant budgets and key limits (only the fields given), and returns them with the key', async () => {
+      const t = await store.createTenant('acme');
+      expect(t.monthlyBudgetUsd).toBeNull();
+      expect(await store.setTenantBudget(t.id, 99.123456)).toMatchObject({ monthlyBudgetUsd: 99.123456 });
+      expect(await store.setTenantBudget('00000000-0000-4000-8000-000000000000', 1)).toBeNull();
+      const key = generateApiKey();
+      const created = await store.createApiKey({ tenantId: t.id, name: 'k', prefix: key.prefix, keyHash: key.hash, allowedModels: [], expiresAt: null, rpmLimit: 5 });
+      expect(created).toMatchObject({ rpmLimit: 5, tpmLimit: null, monthlyBudgetUsd: null });
+      expect(await store.updateApiKeyLimits(created.id, { tpmLimit: 1000, monthlyBudgetUsd: 2.5 })).toMatchObject({
+        rpmLimit: 5,
+        tpmLimit: 1000,
+        monthlyBudgetUsd: 2.5,
+      });
+      expect(await store.updateApiKeyLimits(created.id, { rpmLimit: null })).toMatchObject({ rpmLimit: null, tpmLimit: 1000 });
+      expect(await store.updateApiKeyLimits('00000000-0000-4000-8000-000000000000', { rpmLimit: 1 })).toBeNull();
+      expect(await store.findKeyByHash(key.hash)).toMatchObject({ tpmLimit: 1000, monthlyBudgetUsd: 2.5, tenantBudgetUsd: 99.123456 });
+    });
+
+    it('appends model prices, rejects a duplicate effective date, and lists them in order', async () => {
+      const base = { provider: 'groq', upstreamModel: 'llama', inputPerMTok: 0.59, outputPerMTok: 0.79 };
+      await store.addModelPrice({ ...base, effectiveFrom: new Date('2026-02-01T00:00:00Z') });
+      await store.addModelPrice({ ...base, inputPerMTok: 0.5, effectiveFrom: new Date('2026-01-01T00:00:00Z') });
+      await store.addModelPrice({ provider: 'gemini', upstreamModel: 'flash', inputPerMTok: 0.3, outputPerMTok: 2.5, effectiveFrom: new Date('2026-01-01T00:00:00Z') });
+      await expect(store.addModelPrice({ ...base, effectiveFrom: new Date('2026-02-01T00:00:00Z') })).rejects.toBeInstanceOf(ConflictError);
+      const rows = await store.listModelPrices();
+      expect(rows.map((r) => [r.provider, r.inputPerMTok, r.effectiveFrom.toISOString().slice(0, 10)])).toEqual([
+        ['gemini', 0.3, '2026-01-01'],
+        ['groq', 0.5, '2026-01-01'],
+        ['groq', 0.59, '2026-02-01'],
+      ]);
+      expect(rows[2]).toMatchObject({ outputPerMTok: 0.79, upstreamModel: 'llama' });
     });
 
     it('stores keys by hash only and finds them with the tenant status', async () => {

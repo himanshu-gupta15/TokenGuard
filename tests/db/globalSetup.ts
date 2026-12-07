@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import pg from 'pg';
-import { testDatabaseUrl, testRedisUrl } from './env.js';
+import { ensureClickHouseSchema } from '../../src/db/clickhouse.js';
+import { testClickHouse, testDatabaseUrl, testRedisUrl } from './env.js';
 
 /** Creates the test database if needed and applies all migrations. */
 export async function setup(): Promise<void> {
@@ -18,4 +19,5 @@ export async function setup(): Promise<void> {
     await client.end();
   }
   execFileSync('npx', ['prisma', 'migrate', 'deploy'], { env: { ...process.env, DATABASE_URL: url }, stdio: 'pipe' });
+  await ensureClickHouseSchema(testClickHouse());
 }

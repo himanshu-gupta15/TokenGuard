@@ -33,7 +33,8 @@ const csv = z
 
 const positiveMs = (def: number) => z.coerce.number().int().positive().default(def);
 
-const READY_COMPONENTS = ['redis', 'postgres', 'qdrant'] as const;
+const READY_COMPONENTS = ['redis', 'postgres', 'qdrant', 'clickhouse'] as const;
+const price = z.coerce.number().min(0).max(1_000_000);
 
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -67,6 +68,9 @@ const envSchema = z.object({
   QDRANT_URL: z.url({ protocol: /^https?$/ }),
   QDRANT_API_KEY: z.string().min(1).optional(),
   CLICKHOUSE_URL: z.url({ protocol: /^https?$/ }),
+  CLICKHOUSE_USER: z.string().min(1).default('default'),
+  CLICKHOUSE_PASSWORD: z.string().default(''),
+  CLICKHOUSE_DATABASE: z.string().regex(/^[A-Za-z0-9_]{1,64}$/, 'must be a plain identifier').default('default'),
 
   // --- Providers ---
   OPENAI_BASE_URL: z.url().default('https://api.openai.com/v1'),
@@ -102,6 +106,26 @@ const envSchema = z.object({
   CIRCUIT_COOLDOWN_MS: positiveMs(30_000),
   /** Successful probes needed to close a half-open circuit. */
   CIRCUIT_SUCCESS_THRESHOLD: z.coerce.number().int().positive().default(2),
+
+  // --- Rate limits, budgets, pricing ---
+  /** Requests per minute for keys without their own limit. */
+  RATE_LIMIT_DEFAULT_RPM: z.coerce.number().int().positive().default(60),
+  /** Tokens per minute for keys without their own limit. */
+  RATE_LIMIT_DEFAULT_TPM: z.coerce.number().int().positive().default(200_000),
+  RATE_LIMIT_WINDOW_MS: positiveMs(60_000),
+  /** What happens when Redis (or the spend source for budgets) is unreachable. */
+  RATE_LIMIT_FAILURE_MODE: z.enum(['fail_open', 'fail_closed']).default('fail_open'),
+  /** Price used for models with no price row. Unset = the highest price in the table. */
+  DEFAULT_PRICE_INPUT_PER_MTOK: price.optional(),
+  DEFAULT_PRICE_OUTPUT_PER_MTOK: price.optional(),
+
+  // --- Usage pipeline (ClickHouse) ---
+  USAGE_FLUSH_INTERVAL_MS: positiveMs(1_000),
+  USAGE_BATCH_SIZE: z.coerce.number().int().positive().max(100_000).default(500),
+  /** Events kept in memory while ClickHouse is down, before spilling to Redis. */
+  USAGE_BUFFER_MAX: z.coerce.number().int().positive().default(50_000),
+  /** Events kept in the Redis spill list; beyond this the oldest are dropped (and counted). */
+  USAGE_SPILL_MAX: z.coerce.number().int().positive().default(500_000),
 
   // --- Auth caches ---
   KEY_CACHE_TTL_SECONDS: z.coerce.number().int().positive().default(60),

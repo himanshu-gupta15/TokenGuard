@@ -23,6 +23,12 @@ export const cachedKeySchema = z.object({
   expiresAt: z.number().nullable(),
   revoked: z.boolean(),
   tenantDisabled: z.boolean(),
+  // Limits travel with the cached key, so admission needs no database read. Entries written by
+  // an older version lack these fields, fail validation and are treated as a miss.
+  rpmLimit: z.number().nullable(),
+  tpmLimit: z.number().nullable(),
+  keyBudgetUsd: z.number().nullable(),
+  tenantBudgetUsd: z.number().nullable(),
 });
 export type CachedKey = z.infer<typeof cachedKeySchema>;
 

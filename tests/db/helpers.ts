@@ -2,24 +2,31 @@ import { Redis } from 'ioredis';
 import pg from 'pg';
 import { afterAll } from 'vitest';
 import type { KeyCache } from '../../src/auth/keyCache.js';
+import { ClickHouseUsageStore, createClickHouse } from '../../src/db/clickhouse.js';
 import { createPrisma } from '../../src/db/prisma.js';
 import { PrismaStore } from '../../src/db/prismaStore.js';
 import type { Store } from '../../src/db/store.js';
-import { testDatabaseUrl, testRedisUrl } from './env.js';
+import { testClickHouse, testDatabaseUrl, testRedisUrl } from './env.js';
 
 export const pool = new pg.Pool({ connectionString: testDatabaseUrl(), max: 5 });
 export const prisma = createPrisma(pool);
 export const redis = new Redis(testRedisUrl(), { maxRetriesPerRequest: 1 });
+export const clickhouseOptions = testClickHouse();
+export const clickhouse = createClickHouse(clickhouseOptions);
+export const usageStore = new ClickHouseUsageStore(clickhouse, clickhouseOptions);
 
 afterAll(async () => {
   await prisma.$disconnect();
   await pool.end();
   redis.disconnect();
+  await clickhouse.close();
 });
 
 export async function resetDatabases(): Promise<void> {
-  await pool.query('TRUNCATE "ApiKey", "ProviderCredential", "Model", "Tenant" CASCADE');
+  await pool.query('TRUNCATE "ApiKey", "ProviderCredential", "Model", "Tenant", "ModelPrice" CASCADE');
   await redis.flushdb();
+  // Dedup tokens live with the table's parts, so TRUNCATE also forgets them.
+  await clickhouse.command({ query: 'TRUNCATE TABLE IF EXISTS usage_events' });
 }
 
 const down = () => Promise.reject(new Error('connect ECONNREFUSED (simulated outage)'));

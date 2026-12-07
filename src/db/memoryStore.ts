@@ -1,7 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import {
+  ConflictError,
   NotFoundError,
   type ApiKeyRecord,
+  type KeyLimits,
+  type ModelPrice,
+  type NewModelPrice,
   type KeyWithTenant,
   type ModelInput,
   type ModelRecord,
@@ -21,6 +25,7 @@ export class MemoryStore implements Store {
   readonly keys = new Map<string, ApiKeyRecord>();
   readonly credentials: ProviderCredentialRecord[] = [];
   readonly models = new Map<string, ModelRecord>();
+  readonly prices: ModelPrice[] = [];
   /** When true, every call rejects like an unreachable database. */
   failing = false;
   /** Number of findKeyByHash calls, to prove caches avoid the database. */
@@ -32,7 +37,7 @@ export class MemoryStore implements Store {
 
   async createTenant(name: string): Promise<Tenant> {
     this.check();
-    const tenant: Tenant = { id: randomUUID(), name, status: 'active', createdAt: new Date() };
+    const tenant: Tenant = { id: randomUUID(), name, status: 'active', monthlyBudgetUsd: null, createdAt: new Date() };
     this.tenants.set(tenant.id, tenant);
     return { ...tenant };
   }
@@ -57,11 +62,27 @@ export class MemoryStore implements Store {
     return { ...t };
   }
 
+  async setTenantBudget(id: string, monthlyBudgetUsd: number | null): Promise<Tenant | null> {
+    this.check();
+    const t = this.tenants.get(id);
+    if (!t) return null;
+    t.monthlyBudgetUsd = monthlyBudgetUsd;
+    return { ...t };
+  }
+
   async createApiKey(key: NewApiKey): Promise<ApiKeyRecord> {
     this.check();
     if (!this.tenants.has(key.tenantId)) throw new NotFoundError('tenant');
     if ([...this.keys.values()].some((k) => k.keyHash === key.keyHash)) throw new Error('duplicate key hash');
-    const record: ApiKeyRecord = { ...key, id: randomUUID(), revokedAt: null, createdAt: new Date() };
+    const record: ApiKeyRecord = {
+      ...key,
+      rpmLimit: key.rpmLimit ?? null,
+      tpmLimit: key.tpmLimit ?? null,
+      monthlyBudgetUsd: key.monthlyBudgetUsd ?? null,
+      id: randomUUID(),
+      revokedAt: null,
+      createdAt: new Date(),
+    };
     this.keys.set(record.id, record);
     return { ...record };
   }
@@ -85,7 +106,17 @@ export class MemoryStore implements Store {
     const k = [...this.keys.values()].find((key) => key.keyHash === keyHash);
     if (!k) return null;
     const tenant = this.tenants.get(k.tenantId);
-    return { ...k, tenantStatus: tenant?.status ?? 'disabled' };
+    return { ...k, tenantStatus: tenant?.status ?? 'disabled', tenantBudgetUsd: tenant?.monthlyBudgetUsd ?? null };
+  }
+
+  async updateApiKeyLimits(id: string, patch: Partial<KeyLimits>): Promise<ApiKeyRecord | null> {
+    this.check();
+    const k = this.keys.get(id);
+    if (!k) return null;
+    if (patch.rpmLimit !== undefined) k.rpmLimit = patch.rpmLimit;
+    if (patch.tpmLimit !== undefined) k.tpmLimit = patch.tpmLimit;
+    if (patch.monthlyBudgetUsd !== undefined) k.monthlyBudgetUsd = patch.monthlyBudgetUsd;
+    return { ...k };
   }
 
   async upsertProviderCredential(c: ProviderCredentialRecord): Promise<void> {
@@ -120,5 +151,27 @@ export class MemoryStore implements Store {
   async listModels(): Promise<ModelRecord[]> {
     this.check();
     return [...this.models.values()].sort((a, b) => a.id.localeCompare(b.id)).map((m) => ({ ...m, routes: m.routes.map((r) => ({ ...r })) }));
+  }
+
+  async addModelPrice(price: NewModelPrice): Promise<ModelPrice> {
+    this.check();
+    const same = (p: ModelPrice) =>
+      p.provider === price.provider && p.upstreamModel === price.upstreamModel && p.effectiveFrom.getTime() === price.effectiveFrom.getTime();
+    if (this.prices.some(same)) throw new ConflictError('price');
+    const row: ModelPrice = { ...price, id: randomUUID(), createdAt: new Date() };
+    this.prices.push(row);
+    return { ...row };
+  }
+
+  async listModelPrices(): Promise<ModelPrice[]> {
+    this.check();
+    return [...this.prices]
+      .sort(
+        (a, b) =>
+          a.provider.localeCompare(b.provider) ||
+          a.upstreamModel.localeCompare(b.upstreamModel) ||
+          a.effectiveFrom.getTime() - b.effectiveFrom.getTime(),
+      )
+      .map((p) => ({ ...p }));
   }
 }

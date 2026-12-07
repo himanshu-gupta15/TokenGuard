@@ -1,9 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { Prisma, type PrismaClient } from '../generated/prisma/client.js';
-import type { ApiKey, Model, ModelRoute as RouteRow, Tenant as TenantRow } from '../generated/prisma/client.js';
+import type { ApiKey, Model, ModelPrice as PriceRow, ModelRoute as RouteRow, Tenant as TenantRow } from '../generated/prisma/client.js';
 import {
+  ConflictError,
   NotFoundError,
   type ApiKeyRecord,
+  type KeyLimits,
+  type ModelPrice,
+  type NewModelPrice,
   type KeyWithTenant,
   type ModelInput,
   type ModelRecord,
@@ -16,10 +20,24 @@ import {
   type TenantStatus,
 } from './store.js';
 
+/** Decimal columns hold USD amounts with 6 decimals; a JS number represents them exactly enough. */
+const toNumber = (value: Prisma.Decimal | null): number | null => (value === null ? null : value.toNumber());
+
 const toTenant = (row: TenantRow): Tenant => ({
   id: row.id,
   name: row.name,
   status: row.status === 'ACTIVE' ? 'active' : 'disabled',
+  monthlyBudgetUsd: toNumber(row.monthlyBudgetUsd),
+  createdAt: row.createdAt,
+});
+
+const toPrice = (row: PriceRow): ModelPrice => ({
+  id: row.id,
+  provider: row.provider,
+  upstreamModel: row.upstreamModel,
+  inputPerMTok: row.inputPerMTok.toNumber(),
+  outputPerMTok: row.outputPerMTok.toNumber(),
+  effectiveFrom: row.effectiveFrom,
   createdAt: row.createdAt,
 });
 
@@ -33,6 +51,9 @@ const toKey = (row: ApiKey): ApiKeyRecord => ({
   expiresAt: row.expiresAt,
   revokedAt: row.revokedAt,
   createdAt: row.createdAt,
+  rpmLimit: row.rpmLimit,
+  tpmLimit: row.tpmLimit,
+  monthlyBudgetUsd: toNumber(row.monthlyBudgetUsd),
 });
 
 const toRoute = (row: RouteRow): ModelRoute => ({
@@ -92,6 +113,16 @@ export class PrismaStore implements Store {
     }
   }
 
+  async setTenantBudget(id: string, monthlyBudgetUsd: number | null): Promise<Tenant | null> {
+    if (!isUuid(id)) return null;
+    try {
+      return toTenant(await this.prisma.tenant.update({ where: { id }, data: { monthlyBudgetUsd } }));
+    } catch (err) {
+      if (isKnownError(err, 'P2025')) return null;
+      throw err;
+    }
+  }
+
   async createApiKey(key: NewApiKey): Promise<ApiKeyRecord> {
     if (!isUuid(key.tenantId)) throw new NotFoundError('tenant');
     try {
@@ -119,10 +150,24 @@ export class PrismaStore implements Store {
   async findKeyByHash(keyHash: string): Promise<KeyWithTenant | null> {
     const row = await this.prisma.apiKey.findUnique({
       where: { keyHash },
-      include: { tenant: { select: { status: true } } },
+      include: { tenant: { select: { status: true, monthlyBudgetUsd: true } } },
     });
     if (!row) return null;
-    return { ...toKey(row), tenantStatus: row.tenant.status === 'ACTIVE' ? 'active' : 'disabled' };
+    return {
+      ...toKey(row),
+      tenantStatus: row.tenant.status === 'ACTIVE' ? 'active' : 'disabled',
+      tenantBudgetUsd: toNumber(row.tenant.monthlyBudgetUsd),
+    };
+  }
+
+  async updateApiKeyLimits(id: string, patch: Partial<KeyLimits>): Promise<ApiKeyRecord | null> {
+    if (!isUuid(id)) return null;
+    try {
+      return toKey(await this.prisma.apiKey.update({ where: { id }, data: patch }));
+    } catch (err) {
+      if (isKnownError(err, 'P2025')) return null;
+      throw err;
+    }
   }
 
   async upsertProviderCredential(c: ProviderCredentialRecord): Promise<void> {
@@ -185,5 +230,19 @@ export class PrismaStore implements Store {
 
   async listModels(): Promise<ModelRecord[]> {
     return (await this.prisma.model.findMany({ orderBy: { id: 'asc' }, include: withRoutes })).map(toModel);
+  }
+
+  async addModelPrice(price: NewModelPrice): Promise<ModelPrice> {
+    try {
+      return toPrice(await this.prisma.modelPrice.create({ data: price }));
+    } catch (err) {
+      if (isKnownError(err, 'P2002')) throw new ConflictError('price');
+      throw err;
+    }
+  }
+
+  async listModelPrices(): Promise<ModelPrice[]> {
+    const rows = await this.prisma.modelPrice.findMany({ orderBy: [{ provider: 'asc' }, { upstreamModel: 'asc' }, { effectiveFrom: 'asc' }] });
+    return rows.map(toPrice);
   }
 }

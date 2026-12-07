@@ -1,3 +1,4 @@
+import { vi } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createApp } from '../../src/app.js';
@@ -5,8 +6,9 @@ import { MemoryKeyCache } from '../../src/auth/keyCache.js';
 import { generateApiKey } from '../../src/crypto/apiKeys.js';
 import { credentialContext } from '../../src/crypto/secretBox.js';
 import { MemoryStore } from '../../src/db/memoryStore.js';
+import type { UsageEvent } from '../../src/accounting/usageEvent.js';
 import type { ModelInput, ModelRoute, ProviderName } from '../../src/db/store.js';
-import { createGateway, type Gateway } from '../../src/gateway.js';
+import { createGateway, memoryAccounting, type AccountingBackends, type Gateway } from '../../src/gateway.js';
 import { createLifecycle, type Lifecycle } from '../../src/lifecycle.js';
 import { captureLogger, TEST_ENV, testConfig, upCheck } from './app.js';
 
@@ -76,8 +78,21 @@ export interface TestGateway {
   /** A key that may use every model. */
   apiKey: string;
   /** Creates another key for the default tenant. */
-  newKey: (opts?: { allowedModels?: string[]; expiresAt?: Date | null; tenantId?: string }) => Promise<{ plaintext: string; id: string }>;
+  newKey: (opts?: {
+    allowedModels?: string[];
+    expiresAt?: Date | null;
+    tenantId?: string;
+    rpmLimit?: number | null;
+    tpmLimit?: number | null;
+    monthlyBudgetUsd?: number | null;
+  }) => Promise<{ plaintext: string; id: string }>;
   lines: () => string[];
+  accounting: AccountingBackends;
+  /**
+   * Waits until the memory usage store has at least `atLeast` events (usage is recorded just
+   * after the response is sent), then returns them all.
+   */
+  usageEvents: (atLeast?: number) => Promise<UsageEvent[]>;
   sealCredential: (provider: ProviderName, apiKey: string, tenantId: string | null) => Promise<void>;
 }
 
@@ -87,6 +102,8 @@ export interface BuildOptions {
   now?: () => number;
   /** Retry jitter source; defaults to 0 (no waiting) so retries are fast and deterministic. */
   random?: () => number;
+  /** Defaults to in-memory backends. */
+  accounting?: AccountingBackends;
 }
 
 export async function buildGateway(options: BuildOptions = {}): Promise<TestGateway> {
@@ -101,7 +118,9 @@ export async function buildGateway(options: BuildOptions = {}): Promise<TestGate
   const store = new MemoryStore();
   const cache = new MemoryKeyCache({ positiveSeconds: 60, negativeSeconds: 10, blockSeconds: 30 });
   const lifecycle = createLifecycle();
-  const gateway = createGateway(config, store, cache, logger, { now: options.now, random: options.random ?? (() => 0), streams: lifecycle });
+  const memory = memoryAccounting(options.now);
+  const accounting = options.accounting ?? memory;
+  const gateway = createGateway(config, store, cache, logger, { now: options.now, random: options.random ?? (() => 0), streams: lifecycle, accounting });
   const app = createApp({ config, logger, checks: [upCheck('redis')], drain: lifecycle, routes: gateway.routes });
 
   for (const model of TEST_MODELS) await store.upsertModel(model);
@@ -122,11 +141,24 @@ export async function buildGateway(options: BuildOptions = {}): Promise<TestGate
       keyHash: key.hash,
       allowedModels: opts.allowedModels ?? [],
       expiresAt: opts.expiresAt ?? null,
+      rpmLimit: opts.rpmLimit ?? null,
+      tpmLimit: opts.tpmLimit ?? null,
+      monthlyBudgetUsd: opts.monthlyBudgetUsd ?? null,
     });
     return { plaintext: key.plaintext, id: record.id };
   };
   const { plaintext } = await newKey();
-  return { app, lifecycle, gateway, store, cache, tenantId: tenant.id, apiKey: plaintext, newKey, lines, sealCredential };
+  const usageEvents = async (atLeast = 1) => {
+    await vi.waitFor(
+      async () => {
+        await gateway.usage.flush();
+        if (memory.usageStore.events.length < atLeast) throw new Error(`only ${memory.usageStore.events.length} usage events`);
+      },
+      { timeout: 3000, interval: 10 },
+    );
+    return memory.usageStore.events;
+  };
+  return { app, lifecycle, gateway, store, cache, tenantId: tenant.id, apiKey: plaintext, newKey, lines, sealCredential, accounting, usageEvents };
 }
 
 /** Starts an app on a random local port (for clients that need a real URL, like the OpenAI SDK). */

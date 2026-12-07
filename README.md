@@ -2,7 +2,7 @@
 
 Open-source, OpenAI-compatible LLM gateway: point the official OpenAI SDK at TokenGuard by changing only `baseURL` and `apiKey`, and get caching, PII redaction, cost-aware routing, retries/fallbacks, rate limits and usage analytics.
 
-> **Status: Phase 2 (streaming & reliability).** `POST /v1/chat/completions` (streaming and non-streaming) and `GET /v1/models` work with the OpenAI SDK, against OpenAI, Groq, OpenRouter, Gemini and the mock provider, with retries, fallback chains, a circuit breaker and capability checks. Rate limits and accounting arrive in Phase 3.
+> **Status: Phase 3 (limits & accounting).** `POST /v1/chat/completions` (streaming and non-streaming) and `GET /v1/models` work with the OpenAI SDK, against OpenAI, Groq, OpenRouter, Gemini and the mock provider, with retries, fallback chains, a circuit breaker, capability checks, per-key rate limits, monthly budgets, a pricing table and usage events in ClickHouse. Caching arrives in Phase 4.
 
 ## Quick start
 
@@ -81,6 +81,30 @@ Each model has an ordered list of **routes** (provider + upstream model + capabi
 
 Timeouts (all configurable): `PROVIDER_CONNECT_TIMEOUT_MS` (TCP/TLS connect), `STREAM_TTFT_TIMEOUT_MS` (first chunk), `STREAM_IDLE_TIMEOUT_MS` (gap between chunks), `PROVIDER_TIMEOUT_MS` (one non-streaming attempt) and `REQUEST_TIMEOUT_MS` (the whole request, including retries, fallbacks and the full stream; 504 `request_timeout`).
 
+## Rate limits, budgets and usage
+
+Every request passes **admission once** (never again for retries or fallbacks), after validation and before the first provider call:
+
+- **Rate limits per API key**: requests per minute and tokens per minute, as a Redis sliding window updated atomically by a Lua script (concurrent requests cannot overshoot). Keys without their own limits use `RATE_LIMIT_DEFAULT_RPM` (60) and `RATE_LIMIT_DEFAULT_TPM` (200 000). The token check uses the prompt estimate plus `max_tokens` × `n`; the actual count replaces it when the request ends. Every response carries `x-ratelimit-limit-requests`, `x-ratelimit-remaining-requests`, `x-ratelimit-limit-tokens` and `x-ratelimit-remaining-tokens`; a rejection is 429 `rate_limit_exceeded` (or `request_too_large`) with `Retry-After`.
+- **Monthly USD budgets** per key and per tenant (UTC calendar month). The worst-case cost is reserved up front on both; at the end the reservation becomes the actual cost. Over budget: 429 `budget_exceeded` with `Retry-After` until next month.
+- **Failed requests cost nothing**: if every provider fails, or a provider rejects the request before generating anything, tokens and money are given back. The request still counts toward the request limit. A cancelled stream pays only for the tokens generated before the disconnect.
+- **Redis down**: `RATE_LIMIT_FAILURE_MODE=fail_open` (default) serves without the check and logs a loud warning; `fail_closed` answers 503 `rate_limit_unavailable`.
+
+**Pricing** lives in Postgres (`ModelPrice`: provider, upstream model, input and output USD per million tokens, effective from). Rows are append-only: a price change is a new row, and each request uses the price in effect when it started, so history is never rewritten. A model without a price is billed at a conservative default (`DEFAULT_PRICE_*_PER_MTOK`, else the highest price in the table), never $0, and its events are flagged `price_missing`.
+
+**Usage events** go to the ClickHouse table `usage_events` (created at startup): timestamp, request_id, tenant_id, key_id, key_prefix, requested_model, final_model, provider, route_tier, cache_status, similarity, prompt_tokens, completion_tokens, usage_estimated, cost_usd, cost_saved_usd, price_missing, latency_ms, ttft_ms, gateway_overhead_ms, status, error_code, retries, fallback, stream, pii_counts. Never prompts, responses or keys. `gateway_overhead_ms` is the latency minus the time spent waiting on providers and on the client.
+
+Events are written asynchronously in batches (every second or 500 events). Writing usage never blocks or fails a request. If ClickHouse is down, batches wait in memory (up to `USAGE_BUFFER_MAX` events), then spill to a Redis list (up to `USAGE_SPILL_MAX` events; beyond that the oldest are dropped and counted in an error log), and are retried with backoff. Every batch keeps its id through retries and is inserted with ClickHouse's `insert_deduplication_token`, so a retried batch is never counted twice.
+
+```bash
+# Limits and budget for one key (null = back to the default / no budget)
+curl -X PATCH localhost:8080/admin/keys/$KEY_ID -H "Authorization: Bearer $ADMIN_TOKEN" -H 'content-type: application/json' \
+  -d '{"rpm_limit": 120, "tpm_limit": 500000, "monthly_budget_usd": 25}'
+# A new price from now on (append-only)
+curl -X POST localhost:8080/admin/prices -H "Authorization: Bearer $ADMIN_TOKEN" -H 'content-type: application/json' \
+  -d '{"provider": "groq", "upstream_model": "llama-3.3-70b-versatile", "input_per_mtok": 0.59, "output_per_mtok": 0.79}'
+```
+
 ## Admin API
 
 All `/admin/*` routes take `Authorization: Bearer $ADMIN_TOKEN` (gateway API keys are refused).
@@ -89,8 +113,12 @@ All `/admin/*` routes take `Authorization: Bearer $ADMIN_TOKEN` (gateway API key
 | --- | --- |
 | `POST /admin/tenants` `{name}` | Create a tenant |
 | `GET /admin/tenants/{id}` | Read a tenant |
-| `PATCH /admin/tenants/{id}` `{status: active\|disabled}` | Enable/disable; all of the tenant's cached keys are dropped immediately |
-| `POST /admin/tenants/{id}/keys` `{name, allowed_models?, expires_at?}` | Create an API key; the plaintext `key` is returned once |
+| `PATCH /admin/tenants/{id}` `{status?: active\|disabled, monthly_budget_usd?}` | Enable/disable or set the monthly budget; all of the tenant's cached keys are dropped immediately |
+| `GET /admin/tenants/{id}/spend` | This month's spend and budget for the tenant and each key |
+| `POST /admin/tenants/{id}/keys` `{name, allowed_models?, expires_at?, rpm_limit?, tpm_limit?, monthly_budget_usd?}` | Create an API key; the plaintext `key` is returned once |
+| `PATCH /admin/keys/{id}` `{rpm_limit?, tpm_limit?, monthly_budget_usd?}` | Change a key's limits (applies on the next request) |
+| `POST /admin/prices` `{provider, upstream_model, input_per_mtok, output_per_mtok, effective_from?}` | Add a price (now or later, never back-dated) |
+| `GET /admin/prices?provider=&upstream_model=` | List prices |
 | `GET /admin/tenants/{id}/keys` | List keys (prefix only) |
 | `POST /admin/keys/{id}/revoke` | Revoke; takes effect on the next request |
 | `PUT /admin/provider-credentials/{provider}` `{api_key, tenant_id?}` | Store a provider key (AES-256-GCM). `tenant_id` = that tenant's own key, which overrides the gateway-wide one |
@@ -128,8 +156,8 @@ Model ids containing `/` (OpenRouter style) work everywhere: `GET /v1/models/met
 | `npm run dev` | Run with reload (tsx) |
 | `npm run build` / `npm start` | Compile to `dist/` / run compiled server |
 | `npm test` | Unit + integration tests (vitest, no real providers or datastores needed) |
-| `npm run test:db` | Same contract tests against real Postgres + Redis. Needs `TEST_DATABASE_URL` (name ending in `_test`) and `TEST_REDIS_URL` (non-zero DB) |
-| `npm run db:migrate` / `npm run db:seed` | Apply migrations / create or update the dev tenant, key and models (idempotent: re-running creates nothing twice and keeps the existing key) |
+| `npm run test:db` | Same contract tests against real Postgres, Redis and ClickHouse. Needs `TEST_DATABASE_URL` (name ending in `_test`), `TEST_REDIS_URL` (non-zero DB) and `TEST_CLICKHOUSE_URL` (e.g. `http://tokenguard:tokenguard@localhost:8123/tokenguard_test`) |
+| `npm run db:migrate` / `npm run db:seed` | Apply migrations / create or update the dev tenant, key, models and reference prices (idempotent: re-running creates nothing twice, keeps the existing key and never overrides a price) |
 | `npm run lint` / `npm run typecheck` | ESLint / `tsc --noEmit` |
 | `npm run mock` | Start the mock provider (`MOCK_PORT`, default 9090) |
 
@@ -174,7 +202,7 @@ It also serves `GET /v1/models`, deterministic `POST /v1/embeddings`, and Gemini
 
 ## Graceful shutdown
 
-On SIGTERM/SIGINT: mark draining, stop accepting connections, let in-flight requests and streams finish (up to `SHUTDOWN_TIMEOUT_MS`). Streams still open after that get a final SSE error event (`server_shutting_down`) and `data: [DONE]` before their connection closes, and their upstream requests are aborted; a stream still waiting for its first token gets a JSON 503 instead. Then buffers are flushed and datastore connections closed.
+On SIGTERM/SIGINT: mark draining, stop accepting connections, let in-flight requests and streams finish (up to `SHUTDOWN_TIMEOUT_MS`). Streams still open after that get a final SSE error event (`server_shutting_down`) and `data: [DONE]` before their connection closes, and their upstream requests are aborted; a stream still waiting for its first token gets a JSON 503 instead. Then provider connections close, buffered usage events are written to ClickHouse (or spilled to Redis if it does not answer), and the datastore connections close (ClickHouse, Redis, Postgres).
 
 ## Known limitations
 
@@ -182,8 +210,12 @@ On SIGTERM/SIGINT: mark draining, stop accepting connections, let in-flight requ
 - **Circuit breaker state is per gateway instance.** Each instance learns about a failing provider on its own; with N instances, a provider can see up to N times `CIRCUIT_FAILURE_THRESHOLD` failures before every instance stops calling it.
 - **Connect timeout precision is about one second.** undici checks connect timeouts on a coarse timer, so `PROVIDER_CONNECT_TIMEOUT_MS=300` fired after roughly 1 s in testing. Values of several seconds (the default is 10 s) behave as configured.
 - **One tokenizer for every estimate.** Context-window checks and missing-usage estimates use `o200k_base` for all providers, plus a flat 85 tokens per image. Llama, Gemini and others tokenize differently, so a request close to a model's limit can pass the check and still be rejected by the provider (which returns a 400).
-- **Redis Cluster is not supported.** The key-cache Lua scripts touch keys derived from set members, which Cluster rejects across slots. Use a single Redis node or Sentinel.
-- **Admin changes to models and provider keys take up to 30 seconds to reach other instances** (`REGISTRY_CACHE_TTL_MS`). The instance that handled the admin call applies them at once. API-key revocation and tenant disabling are immediate everywhere (they go through Redis).
+- **Redis Cluster is not supported.** The key-cache and budget Lua scripts touch keys in different hash slots, which Cluster rejects. Use a single Redis node or Sentinel.
+- **Budgets can be overshot by requests without `max_tokens`.** The budget reservation covers the prompt plus the requested maximum output. Without `max_tokens` only the prompt is reserved, and the actual cost is charged afterwards even if it is higher, so concurrent requests near the limit can take spend slightly past the budget. Set `max_tokens` for strict budgets.
+- **Rebuilt budget counters can miss recent spend.** When a budget counter is missing from Redis (new month, Redis restart or eviction) it is rebuilt from ClickHouse. Events still in a gateway's buffer (up to `USAGE_FLUSH_INTERVAL_MS`, or longer while ClickHouse is down) and requests still in flight are not in that sum, so the counter can start a little low.
+- **Long streams count their tokens when they start.** Tokens are reconciled against the rate window when a request ends; if it ends after its entry has left the window (a stream longer than `RATE_LIMIT_WINDOW_MS`), the correction is skipped.
+- **A crash loses in-memory usage events.** Up to one flush interval of events (more while ClickHouse is down) lives only in process memory; graceful shutdown writes or spills them, a crash does not. A crash also leaves that request's budget reservation in the counter (over-counting, never under) until the counter expires.
+- **Admin changes to models, provider keys and prices take up to 30 seconds to reach other instances** (`REGISTRY_CACHE_TTL_MS`). The instance that handled the admin call applies them at once. API-key revocation and tenant disabling are immediate everywhere (they go through Redis).
 
 ## Design decisions
 

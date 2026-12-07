@@ -16,3 +16,19 @@ export function testRedisUrl(): string {
   if (!db || db === '0') throw new Error('TEST_REDIS_URL must select a non-zero Redis database, e.g. redis://localhost:6379/15');
   return url;
 }
+
+/** e.g. http://tokenguard:tokenguard@localhost:8123/tokenguard_test (user, password, database). */
+export function testClickHouse(): { url: string; username: string; password: string; database: string } {
+  const raw = process.env.TEST_CLICKHOUSE_URL;
+  if (!raw) throw new Error('TEST_CLICKHOUSE_URL is required for npm run test:db (e.g. http://tokenguard:tokenguard@localhost:8123/tokenguard_test)');
+  const url = new URL(raw);
+  const database = url.pathname.slice(1);
+  // These tests TRUNCATE usage_events. Refuse anything that is not clearly a test database.
+  if (!database.endsWith('_test')) throw new Error(`TEST_CLICKHOUSE_URL must name a database ending in "_test" (got "${database}")`);
+  return {
+    url: `${url.protocol}//${url.host}`,
+    username: decodeURIComponent(url.username) || 'default',
+    password: decodeURIComponent(url.password),
+    database,
+  };
+}

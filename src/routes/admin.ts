@@ -4,10 +4,25 @@
  */
 import { Router } from 'express';
 import { z } from 'zod';
+import { budgetMonth, monthRange, type BudgetStore } from '../accounting/budget.js';
+import { microsToUsd, type PriceBook } from '../accounting/pricing.js';
 import type { KeyCache } from '../auth/keyCache.js';
 import { generateApiKey } from '../crypto/apiKeys.js';
 import { credentialContext, type SecretBox } from '../crypto/secretBox.js';
-import { MAX_ROUTES, NotFoundError, PROVIDERS, type ApiKeyRecord, type ModelRecord, type ModelRoute, type Store, type Tenant } from '../db/store.js';
+import type { SpendSource } from '../db/clickhouse.js';
+import {
+  ConflictError,
+  MAX_ROUTES,
+  NotFoundError,
+  PROVIDERS,
+  type ApiKeyRecord,
+  type KeyLimits,
+  type ModelPrice,
+  type ModelRecord,
+  type ModelRoute,
+  type Store,
+  type Tenant,
+} from '../db/store.js';
 import { ApiError, errors } from '../errors.js';
 import { asyncHandler } from '../middleware/asyncHandler.js';
 import { requireAdmin } from '../middleware/auth.js';
@@ -21,6 +36,10 @@ export interface AdminDeps {
   secretBox: SecretBox;
   registry: ProviderRegistry;
   keyCacheTtlSeconds: number;
+  prices: PriceBook;
+  budgets: BudgetStore;
+  spend: SpendSource | null;
+  now?: () => number;
 }
 
 function parse<T extends z.ZodType>(schema: T, body: unknown): z.infer<T> {
@@ -33,7 +52,13 @@ function parse<T extends z.ZodType>(schema: T, body: unknown): z.infer<T> {
   return result.data;
 }
 
-const tenantJson = (t: Tenant) => ({ id: t.id, name: t.name, status: t.status, created_at: t.createdAt.toISOString() });
+const tenantJson = (t: Tenant) => ({
+  id: t.id,
+  name: t.name,
+  status: t.status,
+  monthly_budget_usd: t.monthlyBudgetUsd,
+  created_at: t.createdAt.toISOString(),
+});
 const keyJson = (k: ApiKeyRecord) => ({
   id: k.id,
   tenant_id: k.tenantId,
@@ -43,6 +68,18 @@ const keyJson = (k: ApiKeyRecord) => ({
   expires_at: k.expiresAt?.toISOString() ?? null,
   revoked_at: k.revokedAt?.toISOString() ?? null,
   created_at: k.createdAt.toISOString(),
+  rpm_limit: k.rpmLimit,
+  tpm_limit: k.tpmLimit,
+  monthly_budget_usd: k.monthlyBudgetUsd,
+});
+const priceJson = (p: ModelPrice) => ({
+  id: p.id,
+  provider: p.provider,
+  upstream_model: p.upstreamModel,
+  input_per_mtok: p.inputPerMTok,
+  output_per_mtok: p.outputPerMTok,
+  effective_from: p.effectiveFrom.toISOString(),
+  created_at: p.createdAt.toISOString(),
 });
 const routeJson = (r: ModelRoute) => ({
   provider: r.provider,
@@ -58,8 +95,33 @@ const modelJson = (m: ModelRecord) => ({ id: m.id, enabled: m.enabled, routes: m
 const notFound = (what: string) => errors.notFound(`${what} not found.`, `${what}_not_found`);
 
 const createTenantBody = z.object({ name: z.string().trim().min(1).max(200) });
-const tenantStatusBody = z.object({ status: z.enum(['active', 'disabled']) });
+/** USD amounts: non-negative, at most 6 decimals (micro-dollars), bounded. */
+const usd = z
+  .number()
+  .min(0)
+  .max(100_000_000)
+  .refine((v) => Math.abs(Math.round(v * 1e6) - v * 1e6) < 1e-3, 'at most 6 decimal places');
+const limit = z.number().int().positive().max(1_000_000_000);
+const atLeastOne = (body: object) => Object.values(body).some((v) => v !== undefined);
+const tenantPatchBody = z
+  .object({ status: z.enum(['active', 'disabled']).optional(), monthly_budget_usd: usd.nullable().optional() })
+  .refine(atLeastOne, 'set at least one of status, monthly_budget_usd');
+const keyLimitsBody = z
+  .object({ rpm_limit: limit.nullable().optional(), tpm_limit: limit.nullable().optional(), monthly_budget_usd: usd.nullable().optional() })
+  .refine(atLeastOne, 'set at least one of rpm_limit, tpm_limit, monthly_budget_usd');
+/** Prices may start now or later, never in the past: history is not rewritten. */
+const PRICE_BACKDATE_TOLERANCE_MS = 60_000;
+const priceBody = z.object({
+  provider: z.enum(PROVIDERS),
+  upstream_model: z.string().min(1).max(256),
+  input_per_mtok: usd,
+  output_per_mtok: usd,
+  effective_from: z.iso.datetime({ offset: true }).optional(),
+});
 const createKeyBody = z.object({
+  rpm_limit: limit.nullable().default(null),
+  tpm_limit: limit.nullable().default(null),
+  monthly_budget_usd: usd.nullable().default(null),
   name: z.string().trim().min(1).max(200),
   allowed_models: z.array(z.string().min(1)).default([]),
   expires_at: z.iso
@@ -123,10 +185,14 @@ export function adminRouter(deps: AdminDeps): Router {
   router.patch(
     '/admin/tenants/:id',
     asyncHandler(async (req, res) => {
-      const body = parse(tenantStatusBody, req.body);
-      const tenant = await deps.store.setTenantStatus(req.params.id ?? '', body.status);
+      const body = parse(tenantPatchBody, req.body);
+      const id = req.params.id ?? '';
+      let tenant = await deps.store.getTenant(id);
       if (!tenant) throw notFound('tenant');
-      // Cached entries carry the tenant status, so any status change drops all of the tenant's keys.
+      if (body.status !== undefined) tenant = await deps.store.setTenantStatus(id, body.status);
+      if (tenant && body.monthly_budget_usd !== undefined) tenant = await deps.store.setTenantBudget(id, body.monthly_budget_usd);
+      if (!tenant) throw notFound('tenant');
+      // Cached entries carry the tenant status and budget, so any change drops all of the tenant's keys.
       await invalidate(() => deps.keyCache.invalidateTenant(tenant.id));
       res.json(tenantJson(tenant));
     }),
@@ -145,6 +211,9 @@ export function adminRouter(deps: AdminDeps): Router {
           keyHash: generated.hash,
           allowedModels: body.allowed_models,
           expiresAt: body.expires_at ? new Date(body.expires_at) : null,
+          rpmLimit: body.rpm_limit,
+          tpmLimit: body.tpm_limit,
+          monthlyBudgetUsd: body.monthly_budget_usd,
         });
         // The only time the plaintext key is ever returned.
         res.status(201).json({ ...keyJson(record), key: generated.plaintext });
@@ -171,6 +240,95 @@ export function adminRouter(deps: AdminDeps): Router {
       if (!key) throw notFound('key');
       await invalidate(() => deps.keyCache.invalidateKey(key.keyHash, key.tenantId));
       res.json(keyJson(key));
+    }),
+  );
+
+  router.patch(
+    '/admin/keys/:id',
+    asyncHandler(async (req, res) => {
+      const body = parse(keyLimitsBody, req.body);
+      const patch: Partial<KeyLimits> = {};
+      if (body.rpm_limit !== undefined) patch.rpmLimit = body.rpm_limit;
+      if (body.tpm_limit !== undefined) patch.tpmLimit = body.tpm_limit;
+      if (body.monthly_budget_usd !== undefined) patch.monthlyBudgetUsd = body.monthly_budget_usd;
+      const key = await deps.store.updateApiKeyLimits(req.params.id ?? '', patch);
+      if (!key) throw notFound('key');
+      // Limits travel in the cached key entry.
+      await invalidate(() => deps.keyCache.invalidateKey(key.keyHash, key.tenantId));
+      res.json(keyJson(key));
+    }),
+  );
+
+  router.get(
+    '/admin/tenants/:id/spend',
+    asyncHandler(async (req, res) => {
+      const tenant = await deps.store.getTenant(req.params.id ?? '');
+      if (!tenant) throw notFound('tenant');
+      const month = budgetMonth((deps.now ?? Date.now)());
+      const { start, end } = monthRange(month);
+      // The live counter includes in-flight reservations; without one, fall back to recorded spend.
+      const spent = async (kind: 'key' | 'tenant', id: string) => {
+        try {
+          const counter = await deps.budgets.get(month, { kind, id });
+          if (counter !== null) return { spent_usd: microsToUsd(counter), source: 'counter' as const };
+        } catch {
+          // Redis unavailable: try recorded spend
+        }
+        try {
+          if (deps.spend) return { spent_usd: microsToUsd(await deps.spend.spendMicros(kind, id, start, end)), source: 'recorded' as const };
+        } catch {
+          // ClickHouse unavailable too
+        }
+        return { spent_usd: null, source: 'unavailable' as const };
+      };
+      const keys = await deps.store.listApiKeys(tenant.id);
+      res.json({
+        month,
+        tenant: { id: tenant.id, monthly_budget_usd: tenant.monthlyBudgetUsd, ...(await spent('tenant', tenant.id)) },
+        keys: await Promise.all(
+          keys.map(async (k) => ({ id: k.id, prefix: k.prefix, monthly_budget_usd: k.monthlyBudgetUsd, ...(await spent('key', k.id)) })),
+        ),
+      });
+    }),
+  );
+
+  router.post(
+    '/admin/prices',
+    asyncHandler(async (req, res) => {
+      const body = parse(priceBody, req.body);
+      const now = (deps.now ?? Date.now)();
+      const effectiveFrom = body.effective_from ? new Date(body.effective_from) : new Date(now);
+      if (effectiveFrom.getTime() < now - PRICE_BACKDATE_TOLERANCE_MS) {
+        throw errors.badRequest('effective_from cannot be in the past: prices are append-only so recorded costs never change.', 'invalid_request', 'effective_from');
+      }
+      try {
+        const price = await deps.store.addModelPrice({
+          provider: body.provider,
+          upstreamModel: body.upstream_model,
+          inputPerMTok: body.input_per_mtok,
+          outputPerMTok: body.output_per_mtok,
+          effectiveFrom,
+        });
+        deps.prices.invalidate();
+        res.status(201).json(priceJson(price));
+      } catch (err) {
+        if (err instanceof ConflictError) {
+          throw new ApiError(409, 'A price for this model with the same effective_from already exists.', 'invalid_request_error', 'price_exists', 'effective_from');
+        }
+        throw err;
+      }
+    }),
+  );
+
+  router.get(
+    '/admin/prices',
+    asyncHandler(async (req, res) => {
+      const provider = typeof req.query.provider === 'string' ? req.query.provider : undefined;
+      const model = typeof req.query.upstream_model === 'string' ? req.query.upstream_model : undefined;
+      const rows = (await deps.store.listModelPrices()).filter(
+        (p) => (provider === undefined || p.provider === provider) && (model === undefined || p.upstreamModel === model),
+      );
+      res.json({ object: 'list', data: rows.map(priceJson) });
     }),
   );
 

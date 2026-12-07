@@ -1,5 +1,9 @@
+import { MemoryBudgetStore } from '../../src/accounting/budget.js';
+import { MemoryRateLimiter } from '../../src/accounting/rateLimiter.js';
+import { MemorySpillQueue } from '../../src/accounting/usageBuffer.js';
 import { MemoryKeyCache } from '../../src/auth/keyCache.js';
 import { MemoryStore } from '../../src/db/memoryStore.js';
+import { defineAccountingContract } from '../contract/accounting.contract.js';
 import { defineAuthContract } from '../contract/auth.contract.js';
 import { defineStoreContract } from '../contract/store.contract.js';
 
@@ -26,5 +30,17 @@ defineAuthContract('memory', async () => {
       cache.failing = down;
     },
     dbLookups: () => store.keyLookups,
+  };
+});
+
+defineAccountingContract('memory', async () => {
+  let clock = Date.now();
+  return {
+    limiter: new MemoryRateLimiter(() => clock),
+    budgets: new MemoryBudgetStore(),
+    spill: new MemorySpillQueue(),
+    advance: async (ms) => {
+      clock += ms;
+    },
   };
 });

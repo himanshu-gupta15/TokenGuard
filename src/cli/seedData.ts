@@ -49,11 +49,31 @@ export const MOCK_MODELS: ModelInput[] = [
   { id: 'mock-fallback', enabled: true, routes: [route('mock', 'mock-small', 8_192, 2_048, ALL), route('mock', 'mock-large', 128_000, 8_192, ALL)] },
 ];
 
+/**
+ * Reference prices in USD per million tokens (input, output). Providers change prices: check
+ * them and add new rows with POST /admin/prices (append-only). Mock prices mirror gpt-4o-mini
+ * and gpt-4o so benchmarks show realistic costs.
+ */
+export const SEED_PRICES: { provider: ProviderName; upstreamModel: string; input: number; output: number }[] = [
+  { provider: 'openai', upstreamModel: 'gpt-4o-mini', input: 0.15, output: 0.6 },
+  { provider: 'openai', upstreamModel: 'gpt-4o', input: 2.5, output: 10 },
+  { provider: 'groq', upstreamModel: 'llama-3.3-70b-versatile', input: 0.59, output: 0.79 },
+  { provider: 'groq', upstreamModel: 'llama-3.1-8b-instant', input: 0.05, output: 0.08 },
+  { provider: 'openrouter', upstreamModel: 'meta-llama/llama-3.3-70b-instruct', input: 0.13, output: 0.4 },
+  { provider: 'gemini', upstreamModel: 'gemini-2.5-flash', input: 0.3, output: 2.5 },
+  { provider: 'mock', upstreamModel: 'mock-small', input: 0.15, output: 0.6 },
+  { provider: 'mock', upstreamModel: 'mock-large', input: 2.5, output: 10 },
+];
+/** Fixed, so re-running the seed recognizes its own rows. */
+export const SEED_PRICES_FROM = new Date('2025-01-01T00:00:00Z');
+
 export const DEV_TENANT = 'dev';
 export const DEV_KEY_NAME = 'dev key';
 
 export interface SeedResult {
   models: number;
+  /** Price rows added this run (models that had no price yet). */
+  prices: number;
   tenantId: string;
   tenantCreated: boolean;
   tenantDisabled: boolean;
@@ -68,6 +88,16 @@ export async function seed(store: Store, options: { secretBox: SecretBox; mock: 
   const models = options.mock ? [...CATALOG, ...MOCK_MODELS] : CATALOG;
   for (const model of models) await store.upsertModel(model);
 
+  // Only models without any price get the reference price: never touch prices an admin set.
+  const priced = new Set((await store.listModelPrices()).map((p) => `${p.provider}/${p.upstreamModel}`));
+  let prices = 0;
+  for (const p of SEED_PRICES) {
+    if (p.provider === 'mock' && !options.mock) continue;
+    if (priced.has(`${p.provider}/${p.upstreamModel}`)) continue;
+    await store.addModelPrice({ provider: p.provider, upstreamModel: p.upstreamModel, inputPerMTok: p.input, outputPerMTok: p.output, effectiveFrom: SEED_PRICES_FROM });
+    prices++;
+  }
+
   if (options.mock) {
     await store.upsertProviderCredential({
       provider: 'mock',
@@ -78,7 +108,7 @@ export async function seed(store: Store, options: { secretBox: SecretBox; mock: 
 
   const existing = await store.findTenantByName(DEV_TENANT);
   const tenant = existing ?? (await store.createTenant(DEV_TENANT));
-  const base = { models: models.length, tenantId: tenant.id, tenantCreated: !existing, tenantDisabled: tenant.status !== 'active' };
+  const base = { models: models.length, prices, tenantId: tenant.id, tenantCreated: !existing, tenantDisabled: tenant.status !== 'active' };
   if (base.tenantDisabled) return { ...base, newKey: null, existingKeyPrefix: null };
 
   const usable = (await store.listApiKeys(tenant.id)).find(

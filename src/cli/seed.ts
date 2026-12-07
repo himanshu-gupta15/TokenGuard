@@ -23,7 +23,7 @@ try {
     mock: config.MOCK_PROVIDER_URL !== undefined,
   });
   const lines = [
-    `Seeded ${result.models} models.`,
+    `Seeded ${result.models} models (${result.prices} new price rows).`,
     `Tenant "${DEV_TENANT}": ${result.tenantId}${result.tenantCreated ? ' (created)' : ' (already existed)'}`,
   ];
   if (result.tenantDisabled) lines.push(`The "${DEV_TENANT}" tenant is disabled; enable it with PATCH /admin/tenants/{id} to use it. No key created.`);

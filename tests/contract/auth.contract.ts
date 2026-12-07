@@ -66,7 +66,23 @@ export function defineAuthContract(name: string, setup: () => Promise<AuthHarnes
         tenantId: tenant.id,
         keyPrefix: key.prefix,
         allowedModels: ['m1'],
+        rpmLimit: null,
+        tpmLimit: null,
+        keyBudgetUsd: null,
+        tenantBudgetUsd: null,
       });
+    });
+
+    it('carries key limits and both budgets in the context, also when served from the cache', async () => {
+      const tenant = await h.store.createTenant('t');
+      await h.store.setTenantBudget(tenant.id, 12.5);
+      const key = await newKey(tenant.id);
+      await h.store.updateApiKeyLimits(key.id, { rpmLimit: 7, tpmLimit: 7000, monthlyBudgetUsd: 1.25 });
+      const expected = { rpmLimit: 7, tpmLimit: 7000, keyBudgetUsd: 1.25, tenantBudgetUsd: 12.5 };
+      await expect(auth.authenticate(key.plaintext)).resolves.toMatchObject(expected);
+      const before = h.dbLookups();
+      await expect(auth.authenticate(key.plaintext)).resolves.toMatchObject(expected);
+      expect(h.dbLookups()).toBe(before);
     });
 
     it('serves repeat requests from the cache, not the database', async () => {

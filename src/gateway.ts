@@ -1,9 +1,16 @@
 import type { Router } from 'express';
 import type { Agent } from 'undici';
+import { Admission } from './accounting/admission.js';
+import { MemoryBudgetStore, type BudgetStore } from './accounting/budget.js';
+import { PriceBook } from './accounting/pricing.js';
+import { MemoryRateLimiter, type RateLimiter } from './accounting/rateLimiter.js';
+import { UsageBuffer, type SpillQueue } from './accounting/usageBuffer.js';
 import { Authenticator } from './auth/authenticator.js';
 import type { KeyCache } from './auth/keyCache.js';
 import type { Config } from './config.js';
 import { SecretBox } from './crypto/secretBox.js';
+import type { SpendSource, UsageSink } from './db/clickhouse.js';
+import { MemoryUsageStore } from './db/memoryUsage.js';
 import type { Store } from './db/store.js';
 import type { StreamRegistry } from './lifecycle.js';
 import type { Logger } from './logger.js';
@@ -39,7 +46,31 @@ export type GatewayConfig = Pick<
   | 'CIRCUIT_SUCCESS_THRESHOLD'
   | 'KEY_CACHE_TTL_SECONDS'
   | 'REGISTRY_CACHE_TTL_MS'
+  | 'RATE_LIMIT_DEFAULT_RPM'
+  | 'RATE_LIMIT_DEFAULT_TPM'
+  | 'RATE_LIMIT_WINDOW_MS'
+  | 'RATE_LIMIT_FAILURE_MODE'
+  | 'DEFAULT_PRICE_INPUT_PER_MTOK'
+  | 'DEFAULT_PRICE_OUTPUT_PER_MTOK'
+  | 'USAGE_FLUSH_INTERVAL_MS'
+  | 'USAGE_BATCH_SIZE'
+  | 'USAGE_BUFFER_MAX'
+  | 'USAGE_SPILL_MAX'
 >;
+
+/** Where limits, budgets and usage live. The server passes Redis/ClickHouse; tests use memory. */
+export interface AccountingBackends {
+  rateLimiter: RateLimiter;
+  budgets: BudgetStore;
+  usageSink: UsageSink;
+  spend: SpendSource | null;
+  spill: SpillQueue | null;
+}
+
+export function memoryAccounting(now?: () => number): AccountingBackends & { usageStore: MemoryUsageStore } {
+  const usageStore = new MemoryUsageStore();
+  return { rateLimiter: new MemoryRateLimiter(now), budgets: new MemoryBudgetStore(), usageSink: usageStore, spend: usageStore, spill: null, usageStore };
+}
 
 export interface Gateway {
   routes: Router[];
@@ -49,6 +80,10 @@ export interface Gateway {
   breaker: CircuitBreaker;
   /** Provider connection pool; close it on shutdown. */
   agent: Agent;
+  prices: PriceBook;
+  admission: Admission;
+  /** Flush it on shutdown, before Redis closes. */
+  usage: UsageBuffer;
 }
 
 export function providerBaseUrls(config: GatewayConfig): ProviderBaseUrls {
@@ -67,6 +102,8 @@ export interface GatewayOptions {
   streams?: StreamRegistry;
   /** Randomness for retry jitter (tests pass a fixed one). */
   random?: () => number;
+  /** Defaults to in-memory backends (tests); the server passes Redis and ClickHouse. */
+  accounting?: AccountingBackends;
 }
 
 /** Wires services and routes. The server passes real Postgres/Redis; tests pass in-memory ones. */
@@ -85,6 +122,34 @@ export function createGateway(config: GatewayConfig, store: Store, keyCache: Key
     },
     now,
   );
+  const backends = options.accounting ?? memoryAccounting(options.now);
+  const prices = new PriceBook(
+    store,
+    config.REGISTRY_CACHE_TTL_MS,
+    logger,
+    { inputPerMTok: config.DEFAULT_PRICE_INPUT_PER_MTOK, outputPerMTok: config.DEFAULT_PRICE_OUTPUT_PER_MTOK },
+    now,
+  );
+  const admission = new Admission(
+    backends.rateLimiter,
+    backends.budgets,
+    backends.spend,
+    {
+      defaultRpm: config.RATE_LIMIT_DEFAULT_RPM,
+      defaultTpm: config.RATE_LIMIT_DEFAULT_TPM,
+      windowMs: config.RATE_LIMIT_WINDOW_MS,
+      failureMode: config.RATE_LIMIT_FAILURE_MODE,
+    },
+    logger,
+    now,
+  );
+  const usage = new UsageBuffer(backends.usageSink, backends.spill, logger, {
+    flushIntervalMs: config.USAGE_FLUSH_INTERVAL_MS,
+    batchSize: config.USAGE_BATCH_SIZE,
+    bufferMax: config.USAGE_BUFFER_MAX,
+    spillMax: config.USAGE_SPILL_MAX,
+  });
+  usage.start();
   const routes = [
     chatRouter({
       authenticator,
@@ -106,6 +171,7 @@ export function createGateway(config: GatewayConfig, store: Store, keyCache: Key
       },
       random: options.random,
       streams: options.streams,
+      accounting: { admission, prices, usage },
     }),
     modelsRouter({ authenticator, registry }),
     adminRouter({
@@ -115,7 +181,10 @@ export function createGateway(config: GatewayConfig, store: Store, keyCache: Key
       secretBox,
       registry,
       keyCacheTtlSeconds: config.KEY_CACHE_TTL_SECONDS,
+      prices,
+      budgets: backends.budgets,
+      spend: backends.spend,
     }),
   ];
-  return { routes, authenticator, registry, secretBox, breaker, agent };
+  return { routes, authenticator, registry, secretBox, breaker, agent, prices, admission, usage };
 }

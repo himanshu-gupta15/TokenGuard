@@ -2,10 +2,10 @@
 // express (partial unique indexes) are added by hand in the migration SQL.
 
 generator client {
-  provider               = "prisma-client"
-  output                 = "../src/generated/prisma"
-  moduleFormat           = "esm"
-  importFileExtension    = "js"
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
 }
 
 datasource db {
@@ -18,29 +18,37 @@ enum TenantStatus {
 }
 
 model Tenant {
-  id          String               @id @default(uuid())
-  name        String
-  status      TenantStatus         @default(ACTIVE)
-  createdAt   DateTime             @default(now())
-  updatedAt   DateTime             @updatedAt
-  apiKeys     ApiKey[]
-  credentials ProviderCredential[]
+  id               String               @id @default(uuid())
+  name             String
+  status           TenantStatus         @default(ACTIVE)
+  /// Monthly spend limit in USD (UTC calendar month). NULL = no limit.
+  monthlyBudgetUsd Decimal?             @db.Decimal(14, 6)
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
+  apiKeys          ApiKey[]
+  credentials      ProviderCredential[]
 }
 
 model ApiKey {
-  id            String    @id @default(uuid())
-  tenantId      String
-  tenant        Tenant    @relation(fields: [tenantId], references: [id])
-  name          String
+  id               String    @id @default(uuid())
+  tenantId         String
+  tenant           Tenant    @relation(fields: [tenantId], references: [id])
+  name             String
   /// Visible part, e.g. "tg_live_ab12cd34". Safe to show and log.
-  prefix        String
+  prefix           String
   /// SHA-256 hex of the full key. The plaintext key is never stored.
-  keyHash       String    @unique
+  keyHash          String    @unique
   /// Public model ids this key may use. Empty = every enabled model.
-  allowedModels String[]
-  expiresAt     DateTime?
-  revokedAt     DateTime?
-  createdAt     DateTime  @default(now())
+  allowedModels    String[]
+  expiresAt        DateTime?
+  revokedAt        DateTime?
+  createdAt        DateTime  @default(now())
+  /// Requests per minute. NULL = RATE_LIMIT_DEFAULT_RPM.
+  rpmLimit         Int?
+  /// Tokens per minute. NULL = RATE_LIMIT_DEFAULT_TPM.
+  tpmLimit         Int?
+  /// Monthly spend limit in USD (UTC calendar month). NULL = no limit.
+  monthlyBudgetUsd Decimal?  @db.Decimal(14, 6)
 
   @@index([tenantId])
 }
@@ -92,4 +100,18 @@ model ModelRoute {
   supportsJsonMode Boolean @default(false)
 
   @@unique([modelId, position])
+}
+
+/// Price of one upstream model, in USD per million tokens. Append-only: a price change is a new
+/// row with a later effectiveFrom, so costs already recorded never change.
+model ModelPrice {
+  id            String   @id @default(uuid())
+  provider      String
+  upstreamModel String
+  inputPerMTok  Decimal  @db.Decimal(14, 6)
+  outputPerMTok Decimal  @db.Decimal(14, 6)
+  effectiveFrom DateTime
+  createdAt     DateTime @default(now())
+
+  @@unique([provider, upstreamModel, effectiveFrom])
 }

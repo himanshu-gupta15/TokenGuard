@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CATALOG, MOCK_MODELS, seed } from '../../src/cli/seedData.js';
+import { CATALOG, MOCK_MODELS, SEED_PRICES, seed } from '../../src/cli/seedData.js';
 import { SecretBox } from '../../src/crypto/secretBox.js';
 import { MemoryStore } from '../../src/db/memoryStore.js';
 
@@ -30,6 +30,19 @@ describe('seed', () => {
     expect(store.keys.size).toBe(1);
     expect(store.credentials).toHaveLength(1);
     expect(store.models.size).toBe(CATALOG.length + MOCK_MODELS.length);
+    expect(store.prices).toHaveLength(SEED_PRICES.length);
+    expect(second.prices).toBe(0);
+  });
+
+  it('adds a reference price for every seeded route that has none, and never overrides an admin price', async () => {
+    const store = new MemoryStore();
+    await store.addModelPrice({ provider: 'groq', upstreamModel: 'llama-3.3-70b-versatile', inputPerMTok: 9, outputPerMTok: 9, effectiveFrom: new Date('2026-01-01') });
+    const result = await seed(store, { secretBox, mock: false });
+    expect(result.prices).toBe(SEED_PRICES.filter((p) => p.provider !== 'mock').length - 1);
+    expect(store.prices.filter((p) => p.upstreamModel === 'llama-3.3-70b-versatile')).toHaveLength(1);
+    // Every route in the catalog has a price, so nothing falls back to the default price.
+    const priced = new Set(store.prices.map((p) => `${p.provider}/${p.upstreamModel}`));
+    for (const model of CATALOG) for (const r of model.routes) expect(priced.has(`${r.provider}/${r.upstreamModel}`)).toBe(true);
   });
 
   it('creates a new key only when the old one is revoked or expired', async () => {

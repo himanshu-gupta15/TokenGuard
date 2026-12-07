@@ -13,6 +13,8 @@ export interface Tenant {
   id: string;
   name: string;
   status: TenantStatus;
+  /** USD per UTC calendar month; null = no limit. */
+  monthlyBudgetUsd: number | null;
   createdAt: Date;
 }
 
@@ -26,11 +28,23 @@ export interface ApiKeyRecord {
   expiresAt: Date | null;
   revokedAt: Date | null;
   createdAt: Date;
+  /** null = the RATE_LIMIT_DEFAULT_* values. */
+  rpmLimit: number | null;
+  tpmLimit: number | null;
+  /** USD per UTC calendar month; null = no limit. */
+  monthlyBudgetUsd: number | null;
 }
 
-/** A key plus the status of its tenant: everything authentication needs, in one lookup. */
+/** A key plus what authentication and admission need from its tenant, in one lookup. */
 export interface KeyWithTenant extends ApiKeyRecord {
   tenantStatus: TenantStatus;
+  tenantBudgetUsd: number | null;
+}
+
+export interface KeyLimits {
+  rpmLimit: number | null;
+  tpmLimit: number | null;
+  monthlyBudgetUsd: number | null;
 }
 
 export interface NewApiKey {
@@ -40,7 +54,23 @@ export interface NewApiKey {
   keyHash: string;
   allowedModels: string[];
   expiresAt: Date | null;
+  rpmLimit?: number | null;
+  tpmLimit?: number | null;
+  monthlyBudgetUsd?: number | null;
 }
+
+/** USD per million tokens, effective from `effectiveFrom` until a later row for the same model. */
+export interface ModelPrice {
+  id: string;
+  provider: string;
+  upstreamModel: string;
+  inputPerMTok: number;
+  outputPerMTok: number;
+  effectiveFrom: Date;
+  createdAt: Date;
+}
+
+export type NewModelPrice = Omit<ModelPrice, 'id' | 'createdAt'>;
 
 export interface ProviderCredentialRecord extends SealedSecret {
   provider: string;
@@ -77,12 +107,15 @@ export interface Store {
   /** Oldest tenant with exactly this name (names are not unique), or null. */
   findTenantByName(name: string): Promise<Tenant | null>;
   setTenantStatus(id: string, status: TenantStatus): Promise<Tenant | null>;
+  setTenantBudget(id: string, monthlyBudgetUsd: number | null): Promise<Tenant | null>;
 
   createApiKey(key: NewApiKey): Promise<ApiKeyRecord>;
   listApiKeys(tenantId: string): Promise<ApiKeyRecord[]>;
   /** Sets revokedAt (keeps the first revocation time). Returns null if the key does not exist. */
   revokeApiKey(id: string): Promise<ApiKeyRecord | null>;
   findKeyByHash(keyHash: string): Promise<KeyWithTenant | null>;
+  /** Updates only the given fields. Returns null if the key does not exist. */
+  updateApiKeyLimits(id: string, patch: Partial<KeyLimits>): Promise<ApiKeyRecord | null>;
 
   /** Insert or replace the credential for (provider, tenantId); tenantId null = gateway-wide. */
   upsertProviderCredential(credential: ProviderCredentialRecord): Promise<void>;
@@ -92,6 +125,18 @@ export interface Store {
   /** Insert or replace a model and its whole route list (atomically). */
   upsertModel(model: ModelInput): Promise<ModelRecord>;
   listModels(): Promise<ModelRecord[]>;
+
+  /** Appends a price row. Throws ConflictError if one exists for the same model and effectiveFrom. */
+  addModelPrice(price: NewModelPrice): Promise<ModelPrice>;
+  /** Every price row, ordered by provider, upstreamModel, effectiveFrom. */
+  listModelPrices(): Promise<ModelPrice[]>;
+}
+
+export class ConflictError extends Error {
+  constructor(what: string) {
+    super(`${what} already exists`);
+    this.name = 'ConflictError';
+  }
 }
 
 export class NotFoundError extends Error {
