@@ -25,8 +25,8 @@ interface Filters {
   provider: string;
 }
 
-const STATUS_BADGE: Record<UsageRow["status"], { label: string; variant: "secondary" | "destructive" | "outline" }> = {
-  ok: { label: "ok", variant: "secondary" },
+const STATUS_BADGE: Record<UsageRow["status"], { label: string; variant: "success" | "destructive" | "outline" }> = {
+  ok: { label: "ok", variant: "success" },
   error: { label: "error", variant: "destructive" },
   upstream_failed_midstream: { label: "failed mid-stream", variant: "destructive" },
   server_shutdown: { label: "shutdown", variant: "destructive" },
@@ -91,7 +91,7 @@ export function UsageLogs() {
           </Button>
         }
       />
-      <div className="mb-4 grid gap-3 rounded-xl border p-4 sm:grid-cols-3 lg:grid-cols-6">
+      <div className="mb-5 grid gap-3 rounded-xl border bg-surface p-4 sm:grid-cols-3 lg:grid-cols-6">
         <FilterSelect id="f-range" label="Range" value={filters.range} onChange={(v) => set({ range: v as Filters["range"] })} options={[["24h", "Last 24 hours"], ["7d", "Last 7 days"], ["30d", "Last 30 days"]]} />
         <FilterSelect id="f-status" label="Status" value={filters.status} onChange={(v) => set({ status: v })} options={[[ANY, "Any status"], ["ok", "OK"], ["errors", "Errors"], ["rejected", "Rejected"], ["cancelled", "Cancelled"]]} />
         <FilterSelect id="f-cache" label="Cache" value={filters.cache} onChange={(v) => set({ cache: v })} options={[[ANY, "Any"], ["hit-exact", "Exact hit"], ["hit-semantic", "Semantic hit"], ["miss", "Miss"], ["bypass", "Bypass"], ["none", "Not used"]]} />
@@ -124,7 +124,7 @@ export function UsageLogs() {
         <EmptyState title="No requests match" body="Send a request with one of your API keys or from the playground, or widen the filters." />
       ) : (
         <>
-          <div className="overflow-x-auto rounded-xl border">
+          <div className="overflow-x-auto rounded-xl border bg-card shadow-xs">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -162,7 +162,7 @@ export function UsageLogs() {
                       </TableCell>
                       <TableCell className="hidden text-xs md:table-cell">{keyName.get(r.key_id) ?? <span className="font-mono">{r.key_prefix}</span>}</TableCell>
                       <TableCell className="text-xs">
-                        {r.cache_status}
+                        <span className={r.cache_status.startsWith("hit") ? "rounded-full bg-brand-soft px-2 py-0.5 font-medium text-brand" : "text-muted-foreground"}>{r.cache_status}</span>
                         {r.similarity !== null ? <span className="text-muted-foreground"> ({r.similarity.toFixed(3)})</span> : null}
                       </TableCell>
                       <TableCell className="text-right text-xs tabular-nums">
@@ -172,7 +172,7 @@ export function UsageLogs() {
                       <TableCell className="text-right text-xs tabular-nums">{ms(r.latency_ms)}</TableCell>
                       <TableCell className="text-right text-xs tabular-nums">
                         {usd(r.cost_usd)}
-                        {r.cost_saved_usd > 0 ? <p className="text-emerald-600 dark:text-emerald-400">saved {usd(r.cost_saved_usd)}</p> : null}
+                        {r.cost_saved_usd > 0 ? <p className="text-success">saved {usd(r.cost_saved_usd)}</p> : null}
                       </TableCell>
                     </TableRow>
                   );

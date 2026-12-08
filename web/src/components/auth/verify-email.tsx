@@ -104,7 +104,7 @@ export function VerifyEmail({ next }: { next: string | null }) {
         {status}
       </p>
       <FormError message={error} />
-      <details className="rounded-md border p-3 text-sm">
+      <details className="rounded-xl border bg-surface p-4 text-sm">
         <summary className="cursor-pointer font-medium">Didn&apos;t get the email?</summary>
         <form
           className="mt-3 space-y-3"

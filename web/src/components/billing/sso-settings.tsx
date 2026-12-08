@@ -64,7 +64,7 @@ function ConnectionForm({ sso, onDone }: { sso: Sso; onDone: () => void }) {
   });
   return (
     <form
-      className="space-y-3 rounded-lg border p-4"
+      className="space-y-3 rounded-xl border bg-card p-5 shadow-xs"
       onSubmit={(e) => {
         e.preventDefault();
         setError(null);
@@ -171,14 +171,14 @@ export function SsoSettings() {
         <CardDescription>People with an email at your verified domains sign in through your identity provider and join this organization as members.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-5">
-        {!s.available ? <p className="rounded-md border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">SSO is part of the Team plan.</p> : null}
+        {!s.available ? <p className="rounded-lg border bg-surface px-3 py-2 text-sm text-muted-foreground">SSO is part of the Team plan.</p> : null}
         <div className="space-y-2">
           <h3 className="text-sm font-medium">1. Verify your email domain</h3>
           {s.domains.map((d) => (
             <div key={d.id} className="space-y-2 rounded-lg border p-3">
               <div className="flex items-center gap-2">
                 <span className="font-medium">{d.domain}</span>
-                {d.verified ? <Badge variant="secondary">Verified</Badge> : <Badge variant="outline">Not verified</Badge>}
+                {d.verified ? <Badge variant="success">Verified</Badge> : <Badge variant="outline">Not verified</Badge>}
                 {owner ? (
                   <div className="ml-auto flex gap-1">
                     {!d.verified ? (
@@ -222,7 +222,7 @@ export function SsoSettings() {
             <div className="flex flex-wrap items-center gap-2 rounded-lg border p-3">
               <span className="font-medium">{s.connection.display_name}</span>
               <Badge variant="outline">{s.connection.type.toUpperCase()}</Badge>
-              {s.connection.enabled ? <Badge variant="secondary">On</Badge> : <Badge variant="outline">Off</Badge>}
+              {s.connection.enabled ? <Badge variant="success">On</Badge> : <Badge variant="outline">Off</Badge>}
               {owner ? (
                 <div className="ml-auto flex gap-1">
                   <Button size="sm" variant="ghost" onClick={() => setEditing(true)}>

@@ -1,6 +1,6 @@
 "use client";
 import { useQuery } from "@tanstack/react-query";
-import { Eraser, Send, Square } from "lucide-react";
+import { Eraser, MessageSquare, ScanSearch, Send, Square } from "lucide-react";
 import { useRef, useState } from "react";
 import { useOrg } from "@/components/app/org-context";
 import { PageHeader } from "@/components/app/states";
@@ -35,7 +35,14 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 function SidePanel({ inspection, busy }: { inspection: Inspection | null; busy: boolean }) {
   const e = inspection?.event;
   if (!inspection || !e) {
-    return <p className="text-sm text-muted-foreground">{busy ? "Waiting for the answer…" : "Send a message to see how TokenGuard handled it."}</p>;
+    return (
+      <div className="flex flex-col items-center gap-3 py-8 text-center">
+        <span className="flex size-10 items-center justify-center rounded-xl border bg-surface text-muted-foreground">
+          <ScanSearch className={busy ? "size-5 animate-pulse" : "size-5"} aria-hidden />
+        </span>
+        <p className="max-w-[15rem] text-sm text-muted-foreground">{busy ? "Waiting for the answer…" : "Send a message to see how TokenGuard handled it."}</p>
+      </div>
+    );
   }
   const hit = e.cache_status === "hit-exact" || e.cache_status === "hit-semantic";
   const pii = Object.entries(e.pii_counts);
@@ -43,7 +50,7 @@ function SidePanel({ inspection, busy }: { inspection: Inspection | null; busy: 
     <div className="space-y-4">
       <dl className="divide-y">
         <Row label="Cache">
-          <Badge variant={hit ? "default" : "secondary"}>{e.cache_status}</Badge>
+          <Badge variant={hit ? "brand" : "secondary"}>{e.cache_status}</Badge>
           {e.similarity !== null ? <span className="ml-2 text-xs text-muted-foreground">similarity {e.similarity.toFixed(3)}</span> : null}
         </Row>
         <Row label="Answered by">
@@ -80,7 +87,7 @@ function SidePanel({ inspection, busy }: { inspection: Inspection | null; busy: 
                 <span>
                   {r.position + 1}. {r.provider}/{r.upstreamModel}
                 </span>
-                <span className={r.outcome === "ok" ? "text-emerald-700 dark:text-emerald-400" : "text-destructive"}>{r.outcome}</span>
+                <span className={r.outcome === "ok" ? "text-success" : "text-destructive"}>{r.outcome}</span>
               </li>
             ))}
           </ol>
@@ -89,7 +96,7 @@ function SidePanel({ inspection, busy }: { inspection: Inspection | null; busy: 
       <div>
         <h3 className="mb-1 text-sm font-medium">What the model saw</h3>
         <p className="mb-2 text-xs text-muted-foreground">After PII redaction: this is exactly what was sent to the provider and the cache.</p>
-        <div className="max-h-64 space-y-2 overflow-auto rounded-md border bg-muted/40 p-2 font-mono text-xs" data-testid="model-saw">
+        <div className="max-h-64 space-y-2 overflow-auto rounded-lg border bg-surface p-2 font-mono text-xs" data-testid="model-saw">
           {inspection.messages.map((m, i) => (
             <p key={i} className="whitespace-pre-wrap break-words">
               <span className="text-muted-foreground">{m.role}: </span>
@@ -166,7 +173,7 @@ export function PlaygroundView({ models, modelsError = false, stream, allowSyste
   };
 
   return (
-    <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
+    <div className="grid items-start gap-6 lg:grid-cols-[1fr_340px]">
       <div className="flex min-h-[28rem] flex-col gap-4">
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="space-y-2">
@@ -191,10 +198,25 @@ export function PlaygroundView({ models, modelsError = false, stream, allowSyste
             </div>
           ) : null}
         </div>
-        <div className="flex-1 space-y-3 rounded-xl border p-4" aria-live="polite" aria-busy={busy} data-testid="transcript">
-          {turns.length === 0 ? <p className="text-sm text-muted-foreground">Your conversation appears here.</p> : null}
+        <div className="flex flex-1 flex-col overflow-hidden rounded-2xl border bg-card shadow-xs focus-within:border-ring/60 focus-within:ring-3 focus-within:ring-ring/15">
+        <div className="flex max-h-[65vh] min-h-[24rem] flex-1 flex-col gap-3 overflow-y-auto p-4 sm:p-5" aria-live="polite" aria-busy={busy} data-testid="transcript">
+          {turns.length === 0 ? (
+            <div className="m-auto flex flex-col items-center gap-3 py-10 text-center">
+              <span className="flex size-11 items-center justify-center rounded-xl border bg-surface text-muted-foreground">
+                <MessageSquare className="size-5" aria-hidden />
+              </span>
+              <p className="text-sm text-muted-foreground">Your conversation appears here.</p>
+            </div>
+          ) : null}
           {turns.map((t, i) => (
-            <div key={i} className={t.role === "user" ? "ml-auto max-w-[85%] rounded-lg bg-primary px-3 py-2 text-sm text-primary-foreground" : "max-w-[85%] rounded-lg bg-muted px-3 py-2 text-sm"}>
+            <div
+              key={i}
+              className={
+                t.role === "user"
+                  ? "ml-auto max-w-[85%] animate-fade-up rounded-2xl rounded-br-md bg-primary px-4 py-2.5 text-sm text-primary-foreground"
+                  : "max-w-[85%] animate-fade-up rounded-2xl rounded-bl-md border bg-surface px-4 py-2.5 text-sm leading-relaxed"
+              }
+            >
               <p className="whitespace-pre-wrap break-words">{t.content || (busy && i === turns.length - 1 ? "…" : "")}</p>
               {t.error ? (
                 <p role="alert" className="mt-1 text-xs text-destructive">
@@ -205,7 +227,7 @@ export function PlaygroundView({ models, modelsError = false, stream, allowSyste
           ))}
         </div>
         <form
-          className="flex items-end gap-2"
+          className="flex items-end gap-2 border-t bg-surface/60 p-2.5"
           onSubmit={(e) => {
             e.preventDefault();
             void send();
@@ -220,6 +242,7 @@ export function PlaygroundView({ models, modelsError = false, stream, allowSyste
             placeholder="Ask something… (Enter to send, Shift+Enter for a new line)"
             value={input}
             onChange={(e) => setInput(e.target.value)}
+            className="max-h-40 min-h-11 border-0 bg-transparent shadow-none focus-visible:ring-0 dark:bg-transparent"
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
@@ -228,18 +251,19 @@ export function PlaygroundView({ models, modelsError = false, stream, allowSyste
             }}
           />
           {busy ? (
-            <Button type="button" variant="outline" onClick={() => controller.current?.abort()} aria-label="Stop">
+            <Button type="button" variant="outline" size="icon-lg" onClick={() => controller.current?.abort()} aria-label="Stop">
               <Square aria-hidden />
             </Button>
           ) : (
-            <Button type="submit" disabled={!input.trim() || !chosen || tooLong} aria-label="Send">
+            <Button type="submit" size="icon-lg" disabled={!input.trim() || !chosen || tooLong} aria-label="Send">
               <Send aria-hidden />
             </Button>
           )}
-          <Button type="button" variant="ghost" disabled={busy || turns.length === 0} onClick={() => (setTurns([]), setInspection(null))} aria-label="Clear conversation">
+          <Button type="button" variant="ghost" size="icon-lg" disabled={busy || turns.length === 0} onClick={() => (setTurns([]), setInspection(null))} aria-label="Clear conversation">
             <Eraser aria-hidden />
           </Button>
         </form>
+        </div>
         {maxChars !== undefined ? (
           <p className={tooLong ? "text-xs text-destructive" : "text-xs text-muted-foreground"} aria-live="polite">
             {used} / {maxChars} characters in this conversation{tooLong ? ": clear it to keep going." : ""}
@@ -247,8 +271,11 @@ export function PlaygroundView({ models, modelsError = false, stream, allowSyste
         ) : null}
       </div>
       <Card className="h-fit lg:sticky lg:top-6">
-        <CardHeader>
-          <CardTitle className="text-base">What happened</CardTitle>
+        <CardHeader className="border-b">
+          <CardTitle className="flex items-center gap-2 text-base">
+            <span className="size-2 rounded-full bg-brand" aria-hidden />
+            What happened
+          </CardTitle>
         </CardHeader>
         <CardContent>
           <SidePanel inspection={inspection} busy={busy} />

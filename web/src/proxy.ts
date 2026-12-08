@@ -42,7 +42,7 @@ export const config = {
   matcher: [
     {
       // Pages only: not the API proxy, build assets or static files.
-      source: "/((?!api|_next/static|_next/image|favicon.ico|robots.txt|healthz).*)",
+      source: "/((?!api|_next/static|_next/image|icon.svg|robots.txt|healthz).*)",
       missing: [
         { type: "header", key: "next-router-prefetch" },
         { type: "header", key: "purpose", value: "prefetch" },

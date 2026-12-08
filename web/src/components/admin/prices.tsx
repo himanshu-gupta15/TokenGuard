@@ -123,7 +123,7 @@ export function AdminPrices() {
         ) : sorted.length === 0 ? (
           <EmptyState title="No prices yet" body="Requests to models without a price are recorded with a cost of zero and flagged." />
         ) : (
-          <div className="overflow-x-auto rounded-xl border">
+          <div className="overflow-x-auto rounded-xl border bg-card shadow-xs">
             <Table>
               <TableHeader>
                 <TableRow>

@@ -178,7 +178,7 @@ function OwnerBilling({ initialInterval }: { initialInterval: Interval }) {
           <CardHeader>
             <CardTitle className="flex items-center gap-2" data-testid="current-plan">
               {`${PLAN_NAMES[b.plan]} plan`}
-              {s ? <Badge variant={s.status === "active" ? "secondary" : s.status === "pending" || s.status === "halted" ? "destructive" : "outline"}>{STATUS_LABEL[s.status]}</Badge> : null}
+              {s ? <Badge variant={s.status === "active" ? "success" : s.status === "pending" || s.status === "halted" ? "destructive" : "outline"}>{STATUS_LABEL[s.status]}</Badge> : null}
             </CardTitle>
             <CardDescription>
               {b.plan_override === "enterprise"

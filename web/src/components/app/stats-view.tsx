@@ -1,17 +1,25 @@
 "use client";
-import type { ReactNode } from "react";
+import type { ComponentType, ReactNode } from "react";
+import { Activity, AlertCircle, CircleDollarSign, Gauge, PiggyBank, Zap } from "lucide-react";
 import { TimeChart } from "@/components/app/charts";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { compact, ms, num, pct, usd } from "@/lib/format";
 import type { UsageStats } from "@/lib/types";
 
-export function Tile({ label, value, hint }: { label: string; value: string; hint?: string }) {
+export function Tile({ label, value, hint, icon: Icon, tone }: { label: string; value: string; hint?: string; icon?: ComponentType<{ className?: string }>; tone?: "brand" }) {
   return (
-    <Card className="gap-1 py-4">
-      <CardContent className="px-4">
-        <p className="text-sm text-muted-foreground">{label}</p>
-        <p className="mt-1 text-2xl font-semibold tabular-nums">{value}</p>
-        {hint ? <p className="mt-0.5 text-xs text-muted-foreground">{hint}</p> : null}
+    <Card className="gap-1 py-5 transition-shadow hover:shadow-sm">
+      <CardContent className="px-5">
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-sm font-medium text-muted-foreground">{label}</p>
+          {Icon ? (
+            <span className={tone === "brand" ? "flex size-7 items-center justify-center rounded-md bg-brand-soft text-brand" : "flex size-7 items-center justify-center rounded-md bg-muted text-muted-foreground"} aria-hidden>
+              <Icon className="size-3.5" />
+            </span>
+          ) : null}
+        </div>
+        <p className="mt-2 text-[1.625rem] leading-tight font-semibold tracking-tight tabular-nums">{value}</p>
+        {hint ? <p className="mt-1 text-xs text-muted-foreground">{hint}</p> : null}
       </CardContent>
     </Card>
   );
@@ -21,12 +29,12 @@ export function Tile({ label, value, hint }: { label: string; value: string; hin
 export function StatsView({ s, extraTile, empty }: { s: UsageStats & { bucket_seconds: number }; extraTile?: ReactNode; empty: ReactNode }) {
   return (
     <div className="space-y-6">
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        <Tile label="Spend" value={usd(s.totals.cost_usd)} hint={`${num(s.totals.requests)} requests`} />
-        <Tile label="Saved by the cache" value={usd(s.totals.cost_saved_usd)} hint={`${num(s.totals.cache_hits_exact + s.totals.cache_hits_semantic)} answers from cache`} />
-        <Tile label="Cache hit rate" value={pct(s.totals.cache_hit_rate)} hint={`${num(s.totals.cache_hits_semantic)} semantic`} />
-        <Tile label="Latency p95" value={ms(s.latency_ms.p95)} hint={`p50 ${ms(s.latency_ms.p50)} · gateway overhead p95 ${ms(s.overhead_ms.p95)}`} />
-        <Tile label="Error rate" value={pct(s.totals.error_rate)} hint={`${num(s.totals.errors)} errors · ${num(s.totals.rejected)} rejected by limits`} />
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        <Tile icon={CircleDollarSign} label="Spend" value={usd(s.totals.cost_usd)} hint={`${num(s.totals.requests)} requests`} />
+        <Tile icon={PiggyBank} tone="brand" label="Saved by the cache" value={usd(s.totals.cost_saved_usd)} hint={`${num(s.totals.cache_hits_exact + s.totals.cache_hits_semantic)} answers from cache`} />
+        <Tile icon={Zap} tone="brand" label="Cache hit rate" value={pct(s.totals.cache_hit_rate)} hint={`${num(s.totals.cache_hits_semantic)} semantic`} />
+        <Tile icon={Gauge} label="Latency p95" value={ms(s.latency_ms.p95)} hint={`p50 ${ms(s.latency_ms.p50)} · gateway overhead p95 ${ms(s.overhead_ms.p95)}`} />
+        <Tile icon={AlertCircle} label="Error rate" value={pct(s.totals.error_rate)} hint={`${num(s.totals.errors)} errors · ${num(s.totals.rejected)} rejected by limits`} />
         {extraTile}
       </div>
       {s.totals.requests === 0 ? (
@@ -36,7 +44,7 @@ export function StatsView({ s, extraTile, empty }: { s: UsageStats & { bucket_se
           <div className="grid gap-4 lg:grid-cols-2">
             <Card>
               <CardHeader>
-                <CardTitle className="text-base">Requests</CardTitle>
+                <CardTitle className="flex items-center gap-2 text-base"><Activity className="size-4 text-muted-foreground" aria-hidden />Requests</CardTitle>
               </CardHeader>
               <CardContent>
                 <TimeChart label="Requests" data={s.timeline.map((p) => ({ start: p.start, value: p.requests }))} format={compact} bucketSeconds={s.bucket_seconds} />
@@ -44,7 +52,7 @@ export function StatsView({ s, extraTile, empty }: { s: UsageStats & { bucket_se
             </Card>
             <Card>
               <CardHeader>
-                <CardTitle className="text-base">Spend</CardTitle>
+                <CardTitle className="flex items-center gap-2 text-base"><CircleDollarSign className="size-4 text-muted-foreground" aria-hidden />Spend</CardTitle>
               </CardHeader>
               <CardContent>
                 <TimeChart label="Spend" data={s.timeline.map((p) => ({ start: p.start, value: p.cost_usd }))} format={(n) => usd(n)} bucketSeconds={s.bucket_seconds} color="var(--chart-2)" />
@@ -69,8 +77,8 @@ export function StatsView({ s, extraTile, empty }: { s: UsageStats & { bucket_se
                             {pct(p.error_rate)} of {num(p.requests)}
                           </span>
                         </div>
-                        <div className="mt-1 h-2 rounded-full bg-muted" aria-hidden>
-                          <div className="h-2 rounded-full bg-destructive" style={{ width: `${Math.min(100, p.error_rate * 100)}%` }} />
+                        <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden>
+                          <div className="h-1.5 rounded-full bg-destructive" style={{ width: `${Math.min(100, p.error_rate * 100)}%` }} />
                         </div>
                       </li>
                     ))}
@@ -84,7 +92,7 @@ export function StatsView({ s, extraTile, empty }: { s: UsageStats & { bucket_se
               </CardHeader>
               <CardContent>
                 <table className="w-full text-sm">
-                  <thead className="text-left text-muted-foreground">
+                  <thead className="text-left text-xs text-muted-foreground">
                     <tr>
                       <th className="pb-2 font-normal">Model</th>
                       <th className="pb-2 text-right font-normal">Requests</th>
@@ -94,9 +102,9 @@ export function StatsView({ s, extraTile, empty }: { s: UsageStats & { bucket_se
                   <tbody>
                     {s.models.map((m) => (
                       <tr key={m.model} className="border-t">
-                        <td className="py-1.5 font-mono text-xs">{m.model}</td>
-                        <td className="py-1.5 text-right tabular-nums">{num(m.requests)}</td>
-                        <td className="py-1.5 text-right tabular-nums">{usd(m.cost_usd)}</td>
+                        <td className="py-2.5 font-mono text-xs">{m.model}</td>
+                        <td className="py-2.5 text-right tabular-nums">{num(m.requests)}</td>
+                        <td className="py-2.5 text-right tabular-nums">{usd(m.cost_usd)}</td>
                       </tr>
                     ))}
                   </tbody>

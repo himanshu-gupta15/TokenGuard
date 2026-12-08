@@ -222,19 +222,19 @@ export function Settings() {
   const qc = useQueryClient();
   return (
     <>
-      <PageHeader title="Settings" />
+      <PageHeader title="Settings" description="Your organization, data protection, sign-in and profile." />
       <div className="space-y-6">
         <OrgSettings />
         <PiiDetectors />
         <SsoSettings />
         <Profile />
         {org.can("ADMIN") ? <AuditLog /> : null}
-        <Card className="border-destructive/40">
-          <CardHeader>
-            <CardTitle>Danger zone</CardTitle>
+        <Card className="border-destructive/30">
+          <CardHeader className="border-b border-destructive/15">
+            <CardTitle className="text-destructive">Danger zone</CardTitle>
             <CardDescription>These can&apos;t be undone.</CardDescription>
           </CardHeader>
-          <CardContent className="space-y-6">
+          <CardContent className="divide-y [&>*]:py-4 [&>*:first-child]:pt-0 [&>*:last-child]:pb-0">
             {org.can("OWNER") ? (
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                 <div>

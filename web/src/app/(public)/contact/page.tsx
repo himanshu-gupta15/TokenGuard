@@ -1,14 +1,18 @@
 import type { Metadata } from "next";
 import { ContactForm } from "@/components/billing/contact-form";
+import { PageHero } from "@/components/page-hero";
 
 export const metadata: Metadata = { title: "Contact sales" };
 
 export default function ContactPage() {
   return (
-    <div className="mx-auto max-w-2xl px-4 py-16">
-      <h1 className="text-3xl font-semibold tracking-tight">Contact sales</h1>
-      <p className="mt-2 text-muted-foreground">Tell us about your team and volume. We usually answer within one business day.</p>
-      <ContactForm />
-    </div>
+    <>
+      <PageHero eyebrow="Enterprise" title="Contact sales">
+        Tell us about your team and volume. We usually answer within one business day.
+      </PageHero>
+      <div className="container-page max-w-3xl py-12 md:py-16">
+        <ContactForm />
+      </div>
+    </>
   );
 }

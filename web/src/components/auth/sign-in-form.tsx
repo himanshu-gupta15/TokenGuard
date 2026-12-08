@@ -66,7 +66,7 @@ export function SignInForm({ next }: { next: string | null }) {
           ) : null}
         </div>
         <FormError message={error} />
-        <Button type="submit" className="w-full" disabled={isSubmitting}>
+        <Button type="submit" size="lg" className="w-full" disabled={isSubmitting}>
           {isSubmitting ? "Signing in…" : "Sign in"}
         </Button>
       </form>

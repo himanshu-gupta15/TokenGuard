@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useOrg } from "@/components/app/org-context";
+import { Banner } from "@/components/app/states";
 import { api } from "@/lib/api";
 import type { OrgPlan } from "@/lib/billing";
 
@@ -56,18 +57,9 @@ export function PlanBanners() {
   return (
     <>
       {banners.map((b) => (
-        <div
-          key={b.key}
-          role={b.tone === "alert" ? "alert" : "status"}
-          data-testid={`banner-${b.key}`}
-          className={
-            b.tone === "alert"
-              ? "border-b bg-destructive/10 px-4 py-2 text-sm text-destructive"
-              : "border-b bg-amber-50 px-4 py-2 text-sm text-amber-900 dark:bg-amber-950/40 dark:text-amber-200"
-          }
-        >
+        <Banner key={b.key} tone={b.tone} testId={`banner-${b.key}`}>
           {b.body}
-        </div>
+        </Banner>
       ))}
     </>
   );

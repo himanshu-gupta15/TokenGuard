@@ -17,7 +17,7 @@ function features(p: PlanInfo): string[] {
 
 export function IntervalToggle({ value, onChange, savingPercent }: { value: Interval; onChange: (v: Interval) => void; savingPercent: number | null }) {
   return (
-    <div role="radiogroup" aria-label="Billing period" className="inline-flex items-center rounded-lg border p-1">
+    <div role="radiogroup" aria-label="Billing period" className="inline-flex items-center rounded-xl border bg-surface p-1 shadow-xs">
       {(["monthly", "yearly"] as const).map((i) => (
         <button
           key={i}
@@ -25,10 +25,10 @@ export function IntervalToggle({ value, onChange, savingPercent }: { value: Inte
           role="radio"
           aria-checked={value === i}
           onClick={() => onChange(i)}
-          className={cn("rounded-md px-3 py-1.5 text-sm", value === i ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted")}
+          className={cn("rounded-lg px-4 py-1.5 text-sm font-medium transition-colors", value === i ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}
         >
           {i === "monthly" ? "Monthly" : "Yearly"}
-          {i === "yearly" && savingPercent ? <span className="ml-1.5 text-xs font-medium">(save {savingPercent}%)</span> : null}
+          {i === "yearly" && savingPercent ? <span className="ml-1.5 rounded-full bg-brand-soft px-1.5 py-0.5 text-[0.6875rem] font-medium text-brand">save {savingPercent}%</span> : null}
         </button>
       ))}
     </div>
@@ -40,30 +40,30 @@ export function PricingPlans({ data }: { data: PlansResponse }) {
   const team = data.plans.find((p) => p.id === "team");
   return (
     <>
-      <div className="mt-8">
+      <div>
         <IntervalToggle value={interval} onChange={setInterval} savingPercent={team?.yearly_saving?.percent ?? null} />
       </div>
-      <ul className="mt-8 grid gap-6 md:grid-cols-3">
+      <ul className="mt-10 grid w-full gap-6 md:grid-cols-3">
         {data.plans.map((plan) => {
           const price = plan.prices ? (interval === "monthly" ? plan.prices.monthly_paise : plan.prices.yearly_paise) : null;
           return (
-            <li key={plan.id} data-testid={`plan-${plan.id}`} className={cn("flex flex-col rounded-xl border bg-card p-6", plan.id === "team" && "border-primary shadow-sm")}>
+            <li key={plan.id} data-testid={`plan-${plan.id}`} className={cn("relative flex flex-col rounded-2xl border bg-card p-7 shadow-xs", plan.id === "team" && "border-foreground/80 shadow-xl ring-1 ring-foreground/80")}>
               <div className="flex items-center gap-2">
                 <h2 className="text-lg font-semibold">{plan.name}</h2>
-                {plan.id === "team" ? <Badge>Most popular</Badge> : null}
+                {plan.id === "team" ? <Badge variant="brand">Most popular</Badge> : null}
               </div>
               {plan.id === "enterprise" ? (
                 <>
-                  <p className="mt-3 text-3xl font-semibold">Custom</p>
-                  <p className="text-sm text-muted-foreground">Talk to us about volume, hosting and terms</p>
+                  <p className="mt-5 text-4xl font-semibold tracking-tight">Custom</p>
+                  <p className="mt-1 text-sm text-muted-foreground">Talk to us about volume, hosting and terms</p>
                 </>
               ) : (
                 <>
-                  <p className="mt-3 text-3xl font-semibold">
+                  <p className="mt-5 text-4xl font-semibold tracking-tight tabular-nums">
                     {inr(price ?? 0)}
-                    <span className="text-base font-normal text-muted-foreground">{plan.id === "free" ? "" : interval === "monthly" ? " / month" : " / year"}</span>
+                    <span className="text-base font-normal tracking-normal text-muted-foreground">{plan.id === "free" ? "" : interval === "monthly" ? " / month" : " / year"}</span>
                   </p>
-                  <p className="text-sm text-muted-foreground">
+                  <p className="mt-1 text-sm text-muted-foreground">
                     {plan.id === "free"
                       ? "Forever"
                       : interval === "yearly" && plan.yearly_saving && plan.yearly_saving.paise > 0
@@ -72,24 +72,24 @@ export function PricingPlans({ data }: { data: PlansResponse }) {
                   </p>
                 </>
               )}
-              <ul className="mt-6 flex-1 space-y-2 text-sm">
+              <ul className="mt-6 flex-1 space-y-2.5 border-t pt-6 text-sm">
                 {features(plan).map((f) => (
                   <li key={f} className="flex gap-2">
-                    <Check className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden /> {f}
+                    <Check className="mt-0.5 size-4 shrink-0 text-brand" aria-hidden /> {f}
                   </li>
                 ))}
               </ul>
               {plan.id === "free" ? (
-                <Button className="mt-6" variant="outline" asChild>
+                <Button className="mt-8" size="lg" variant="outline" asChild>
                   <Link href="/signup">Start free</Link>
                 </Button>
               ) : plan.id === "team" ? (
-                <Button className="mt-6" asChild>
+                <Button className="mt-8" size="lg" asChild>
                   {/* Signed out, /app/* sends the browser to sign-in and back here afterwards. */}
                   <Link href={`/app/upgrade?interval=${interval}`}>Upgrade to Team</Link>
                 </Button>
               ) : (
-                <Button className="mt-6" variant="outline" asChild>
+                <Button className="mt-8" size="lg" variant="outline" asChild>
                   <Link href="/contact">Contact sales</Link>
                 </Button>
               )}

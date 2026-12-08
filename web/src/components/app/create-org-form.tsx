@@ -35,10 +35,10 @@ export function CreateOrgForm({ onCreated }: { onCreated?: () => void }) {
     >
       <div className="space-y-2">
         <Label htmlFor="org-name">Organization name</Label>
-        <Input id="org-name" required maxLength={100} placeholder="Acme Inc." value={name} onChange={(e) => setName(e.target.value)} />
+        <Input id="org-name" className="h-10" required maxLength={100} placeholder="Acme Inc." value={name} onChange={(e) => setName(e.target.value)} />
       </div>
       <FormError message={error} />
-      <Button type="submit" className="w-full" disabled={busy || !name.trim()}>
+      <Button type="submit" size="lg" className="w-full" disabled={busy || !name.trim()}>
         {busy ? "Creating…" : "Create organization"}
       </Button>
     </form>

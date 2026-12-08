@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { connection } from "next/server";
+import { PageHero } from "@/components/page-hero";
 import { PricingPlans } from "@/components/billing/pricing-plans";
 import { FALLBACK_PLANS, type PlansResponse } from "@/lib/billing";
 import { gatewayUrl } from "@/lib/gateway";
@@ -21,13 +22,14 @@ export default async function PricingPage() {
   await connection();
   const plans = await loadPlans();
   return (
-    <div className="mx-auto max-w-6xl px-4 py-16">
-      <h1 className="text-3xl font-semibold tracking-tight">Pricing</h1>
-      <p className="mt-2 max-w-2xl text-muted-foreground">
+    <>
+      <PageHero eyebrow="Plans" title="Pricing" center>
         TokenGuard plans cover the gateway. Provider usage is billed by your provider, on your own keys: we never mark it up.
-      </p>
-      <PricingPlans data={plans} />
-      <p className="mt-8 text-xs text-muted-foreground">Prices in Indian rupees, including GST. Cancel any time: you keep Team until the end of the period you paid for.</p>
-    </div>
+      </PageHero>
+      <div className="container-page flex flex-col items-center py-12 md:py-16">
+        <PricingPlans data={plans} />
+        <p className="mt-10 text-center text-xs text-muted-foreground">Prices in Indian rupees, including GST. Cancel any time: you keep Team until the end of the period you paid for.</p>
+      </div>
+    </>
   );
 }

@@ -23,16 +23,17 @@ export default async function UpgradePage({ searchParams }: PageProps<"/app/upgr
     redirect(`/app/${target?.id}/billing?interval=${interval}`);
   }
   return (
-    <main id="main" className="mx-auto max-w-xl px-4 py-16">
-      <h1 className="text-2xl font-semibold tracking-tight">Upgrade to Team</h1>
+    <main id="main" className="mx-auto w-full max-w-xl px-4 py-16 sm:py-24">
+      <p className="eyebrow mb-3">Team plan</p>
+      <h1 className="text-3xl font-semibold tracking-tight">Upgrade to Team</h1>
       {owned.length === 0 ? (
         <p className="mt-3 text-muted-foreground">Only an organization&apos;s owner can change its plan. Ask the owner of your organization to upgrade it, or create an organization of your own.</p>
       ) : (
         <>
           <p className="mt-3 text-muted-foreground">Which organization do you want to upgrade?</p>
-          <ul className="mt-6 space-y-2">
+          <ul className="mt-6 divide-y overflow-hidden rounded-2xl border bg-card shadow-xs">
             {owned.map((o) => (
-              <li key={o.id} className="flex items-center justify-between rounded-lg border p-3">
+              <li key={o.id} className="flex items-center justify-between gap-3 px-4 py-3.5">
                 <span>
                   <span className="font-medium">{o.name}</span> <span className="text-sm text-muted-foreground">({PLAN_NAMES[o.plan]})</span>
                 </span>
@@ -45,7 +46,7 @@ export default async function UpgradePage({ searchParams }: PageProps<"/app/upgr
         </>
       )}
       <p className="mt-8 text-sm">
-        <Link href="/app" className="underline underline-offset-4">
+        <Link href="/app" className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
           Back to the app
         </Link>
       </p>

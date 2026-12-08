@@ -96,7 +96,7 @@ function CreateKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
               <DialogTitle>Copy your new key</DialogTitle>
               <DialogDescription>This is the only time it is shown. Store it in your secret manager now; if you lose it, revoke it and create a new one.</DialogDescription>
             </DialogHeader>
-            <div className="flex items-center gap-2 rounded-md border bg-muted/50 p-2">
+            <div className="flex items-center gap-2 rounded-lg border bg-surface p-2">
               <code className="flex-1 break-all font-mono text-sm" data-testid="new-key">
                 {created.key}
               </code>
@@ -227,15 +227,15 @@ export function ApiKeys() {
       />
       {!admin ? <RoleNotice>Members can see keys. Ask an admin to create or change them.</RoleNotice> : null}
       {admin && !me.user.email_verified ? <RoleNotice>Verify your email address to create API keys.</RoleNotice> : null}
-      <div className="mt-4">
+      <div className="mt-5">
         {keys.isError ? (
           <ErrorState error={keys.error} retry={() => keys.refetch()} />
         ) : keys.isPending ? (
           <LoadingRows />
         ) : list.length === 0 ? (
-          <EmptyState title="No API keys yet" body="Create a key, then use it as the apiKey of the OpenAI SDK with baseURL pointing at TokenGuard." />
+          <EmptyState icon={KeyRound} title="No API keys yet" body="Create a key, then use it as the apiKey of the OpenAI SDK with baseURL pointing at TokenGuard." />
         ) : (
-          <div className="rounded-xl border">
+          <div className="overflow-hidden rounded-xl border bg-card shadow-xs">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -256,12 +256,12 @@ export function ApiKeys() {
                     <TableRow key={k.id} data-testid={`key-${k.name}`}>
                       <TableCell className="font-medium">
                         <div className="flex items-center gap-2">
-                          <KeyRound className="size-4 text-muted-foreground" aria-hidden /> {k.name}
+                          <span className="flex size-7 shrink-0 items-center justify-center rounded-md border bg-surface text-muted-foreground" aria-hidden><KeyRound className="size-3.5" /></span> {k.name}
                           {revoked ? <Badge variant="destructive">Revoked</Badge> : null}
                         </div>
-                        {k.allowed_models.length > 0 ? <p className="mt-0.5 text-xs text-muted-foreground">Models: {k.allowed_models.join(", ")}</p> : null}
+                        {k.allowed_models.length > 0 ? <p className="mt-0.5 pl-9 text-xs text-muted-foreground">Models: {k.allowed_models.join(", ")}</p> : null}
                       </TableCell>
-                      <TableCell className="font-mono text-xs">{k.prefix}…</TableCell>
+                      <TableCell><code className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-xs">{k.prefix}…</code></TableCell>
                       <TableCell className="hidden text-xs text-muted-foreground md:table-cell">
                         {k.rpm_limit ? `${num(k.rpm_limit)} rpm` : "default rpm"} · {k.tpm_limit ? `${num(k.tpm_limit)} tpm` : "default tpm"}
                         <br />

@@ -12,6 +12,7 @@ import { api, isApiError } from "@/lib/api";
 import { dateTime, usd } from "@/lib/format";
 import { PLAN_NAMES, type PlanId } from "@/lib/billing";
 import type { AdminOrg, List } from "@/lib/types";
+import { cn, nativeSelectClass } from "@/lib/utils";
 
 export function AdminOrgs() {
   const qc = useQueryClient();
@@ -51,7 +52,7 @@ export function AdminOrgs() {
       ) : list.length === 0 ? (
         <EmptyState title={needle ? "No organization matches" : "No organizations yet"} />
       ) : (
-        <div className="overflow-x-auto rounded-xl border">
+        <div className="overflow-x-auto rounded-xl border bg-card shadow-xs">
           <Table>
             <TableHeader>
               <TableRow>
@@ -73,7 +74,7 @@ export function AdminOrgs() {
                     <p className="font-mono text-xs text-muted-foreground">{o.id}</p>
                   </TableCell>
                   <TableCell>
-                    {o.deleted_at ? <Badge variant="outline">Deleted</Badge> : o.status === "active" ? <Badge variant="secondary">Active</Badge> : <Badge variant="destructive">Disabled</Badge>}
+                    {o.deleted_at ? <Badge variant="outline">Deleted</Badge> : o.status === "active" ? <Badge variant="success">Active</Badge> : <Badge variant="destructive">Disabled</Badge>}
                   </TableCell>
                   <TableCell>
                     {o.deleted_at ? (
@@ -81,7 +82,7 @@ export function AdminOrgs() {
                     ) : (
                       <select
                         aria-label={`Plan for ${o.name}`}
-                        className="h-8 rounded-md border bg-transparent px-2 text-sm"
+                        className={cn(nativeSelectClass, "h-8 w-auto px-2")}
                         value={o.plan_override ?? ""}
                         onChange={(e) => void setPlan(o, e.target.value === "" ? null : (e.target.value as PlanId))}
                       >

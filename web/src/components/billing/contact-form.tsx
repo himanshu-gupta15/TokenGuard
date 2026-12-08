@@ -5,10 +5,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { nativeSelectClass } from "@/lib/utils";
 import { api, isApiError } from "@/lib/api";
 import { MONTHLY_REQUESTS, TEAM_SIZES } from "@/lib/billing";
 
-const selectClass = "h-9 w-full rounded-md border bg-transparent px-3 text-sm shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+const selectClass = nativeSelectClass;
 
 export function ContactForm() {
   const [sent, setSent] = useState(false);
@@ -16,7 +17,7 @@ export function ContactForm() {
   const [error, setError] = useState<string | null>(null);
   if (sent) {
     return (
-      <div role="status" className="mt-8 rounded-xl border bg-card p-6">
+      <div role="status" className="rounded-2xl border bg-card p-8 shadow-sm">
         <h2 className="text-lg font-semibold">Thanks, we got your message.</h2>
         <p className="mt-1 text-sm text-muted-foreground">We&apos;ll reply to the email you gave us.</p>
       </div>
@@ -24,7 +25,7 @@ export function ContactForm() {
   }
   return (
     <form
-      className="mt-8 space-y-4"
+      className="space-y-5 rounded-2xl border bg-card p-6 shadow-sm sm:p-8"
       onSubmit={async (e) => {
         e.preventDefault();
         const data = new FormData(e.currentTarget);

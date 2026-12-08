@@ -44,7 +44,7 @@ export function ForgotPasswordForm() {
         <Input id="email" type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
       </div>
       <FormError message={error} />
-      <Button type="submit" className="w-full" disabled={busy || !email}>
+      <Button type="submit" size="lg" className="w-full" disabled={busy || !email}>
         {busy ? "Sending…" : "Send reset link"}
       </Button>
     </form>

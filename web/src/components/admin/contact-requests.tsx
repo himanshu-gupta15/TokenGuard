@@ -38,7 +38,7 @@ export function AdminContactRequests() {
                 <span className="text-sm text-muted-foreground">
                   {r.name} · <a href={`mailto:${r.email}`} className="underline underline-offset-4">{r.email}</a>
                 </span>
-                {r.status === "new" ? <Badge>New</Badge> : <Badge variant="secondary">Handled</Badge>}
+                {r.status === "new" ? <Badge variant="info">New</Badge> : <Badge variant="secondary">Handled</Badge>}
                 <span className="ml-auto text-xs text-muted-foreground">{dateTime(r.created_at)}</span>
               </div>
               <p className="mt-1 text-xs text-muted-foreground">

@@ -60,15 +60,18 @@ function ProviderCard({ pk }: { pk: ProviderKey }) {
   return (
     <Card data-testid={`provider-${pk.provider}`}>
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          {label} {pk.configured ? <Badge variant="secondary">Your key</Badge> : <Badge variant="outline">Platform key</Badge>}
+        <CardTitle className="flex items-center gap-2.5">
+          <span className="flex size-8 items-center justify-center rounded-lg border bg-surface font-mono text-xs font-semibold uppercase" aria-hidden>
+            {label.slice(0, 2)}
+          </span>
+          {label} {pk.configured ? <Badge variant="brand">Your key</Badge> : <Badge variant="outline">Platform key</Badge>}
         </CardTitle>
         <CardDescription>{pk.configured ? <span className="font-mono">{pk.masked_key}</span> : "Not set: requests use the platform's key, if it has one."}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         {result ? (
           <p role="status" className="flex items-center gap-2 text-sm">
-            {result.status === "ok" ? <CheckCircle2 className="size-4 text-emerald-600" aria-hidden /> : result.status === "invalid_key" ? <CircleX className="size-4 text-destructive" aria-hidden /> : <CircleAlert className="size-4 text-amber-600" aria-hidden />}
+            {result.status === "ok" ? <CheckCircle2 className="size-4 text-success" aria-hidden /> : result.status === "invalid_key" ? <CircleX className="size-4 text-destructive" aria-hidden /> : <CircleAlert className="size-4 text-warning" aria-hidden />}
             {TEST_TEXT[result.status]}
             <span className="text-muted-foreground">
               {result.http_status ? `HTTP ${result.http_status} · ` : ""}
@@ -136,7 +139,7 @@ export function ProviderKeys() {
       <PageHeader title="Provider keys" description="Bring your own OpenAI, Groq, OpenRouter or Gemini key. Keys are encrypted at rest, shown masked, and never returned in full." />
       {!org.can("ADMIN") ? <RoleNotice>Only admins can change provider keys.</RoleNotice> : null}
       {org.can("ADMIN") && !me.user.email_verified ? <RoleNotice>Verify your email address to add provider keys.</RoleNotice> : null}
-      <div className="mt-4 grid gap-4 lg:grid-cols-2">
+      <div className="mt-5 grid gap-4 lg:grid-cols-2">
         {keys.isError ? (
           <div className="lg:col-span-2">
             <ErrorState error={keys.error} retry={() => keys.refetch()} />

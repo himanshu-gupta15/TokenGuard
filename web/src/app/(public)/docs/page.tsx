@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
+import type { ReactNode } from "react";
 import { CodeBlock } from "@/components/code-block";
+import { PageHero } from "@/components/page-hero";
 
 export const metadata: Metadata = { title: "Quickstart" };
 
@@ -42,42 +44,79 @@ const CURL = `curl https://your-tokenguard-host/v1/chat/completions \\
 
 export default function DocsPage() {
   return (
-    <article className="mx-auto max-w-3xl space-y-8 px-4 py-16">
-      <header>
-        <h1 className="text-3xl font-semibold tracking-tight">Quickstart</h1>
-        <p className="mt-2 text-muted-foreground">TokenGuard speaks the OpenAI API. Change the base URL and the key; keep the rest of your code.</p>
-      </header>
-      <section className="space-y-3">
-        <h2 className="text-xl font-semibold">1. Create an API key</h2>
-        <p className="text-muted-foreground">
-          Sign up, create an organization, then open <strong>API keys</strong> and create a key. It is shown once: store it in your secret manager. Add your own
-          provider keys under <strong>Provider keys</strong>, or use the ones your administrator configured.
-        </p>
-      </section>
-      <section className="space-y-3">
-        <h2 className="text-xl font-semibold">2. Node.js</h2>
-        <CodeBlock code={NODE} language="TypeScript" />
-      </section>
-      <section className="space-y-3">
-        <h2 className="text-xl font-semibold">3. Python</h2>
-        <CodeBlock code={PYTHON} language="Python" />
-      </section>
-      <section className="space-y-3">
-        <h2 className="text-xl font-semibold">4. See what happened</h2>
-        <p className="text-muted-foreground">
-          Every response carries <code className="font-mono text-sm">x-tokenguard-*</code> headers: cache status and similarity, the provider and model that
-          answered, retries, fallback, and for <code className="font-mono text-sm">model: &quot;auto&quot;</code> the tier and the reason.
-        </p>
-        <CodeBlock code={CURL} language="Shell" />
-      </section>
-      <section className="space-y-3">
-        <h2 className="text-xl font-semibold">Limits and errors</h2>
-        <p className="text-muted-foreground">
-          Errors use the OpenAI format. Rate limits return 429 with <code className="font-mono text-sm">Retry-After</code>; a spent budget returns 429
-          <code className="font-mono text-sm"> budget_exceeded</code>. Use the playground in the app to try models and see the cache, routing and redaction
-          decisions for each request.
-        </p>
-      </section>
-    </article>
+    <>
+      <PageHero eyebrow="Docs" title="Quickstart">
+        TokenGuard speaks the OpenAI API. Change the base URL and the key; keep the rest of your code.
+      </PageHero>
+      <div className="container-page grid gap-12 py-12 md:py-16 lg:grid-cols-[200px_1fr]">
+        <nav aria-label="On this page" className="hidden lg:block">
+          <div className="sticky top-24 space-y-1 text-sm">
+            <p className="mb-2 text-xs font-medium text-muted-foreground uppercase">On this page</p>
+            {SECTIONS.map(([id, label]) => (
+              <a key={id} href={`#${id}`} className="block rounded-md px-2 py-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">
+                {label}
+              </a>
+            ))}
+          </div>
+        </nav>
+        <article className="min-w-0 max-w-3xl space-y-12">
+          <Step id="key" n={1} title="Create an API key">
+            <p className="text-muted-foreground">
+              Sign up, create an organization, then open <strong className="text-foreground">API keys</strong> and create a key. It is shown once: store it in your
+              secret manager. Add your own provider keys under <strong className="text-foreground">Provider keys</strong>, or use the ones your administrator
+              configured.
+            </p>
+          </Step>
+          <Step id="node" n={2} title="Node.js">
+            <CodeBlock code={NODE} language="TypeScript" />
+          </Step>
+          <Step id="python" n={3} title="Python">
+            <CodeBlock code={PYTHON} language="Python" />
+          </Step>
+          <Step id="headers" n={4} title="See what happened">
+            <p className="text-muted-foreground">
+              Every response carries <code className="rounded bg-muted px-1 py-0.5 font-mono text-sm">x-tokenguard-*</code> headers: cache status and similarity,
+              the provider and model that answered, retries, fallback, and for <code className="rounded bg-muted px-1 py-0.5 font-mono text-sm">model: &quot;auto&quot;</code>{" "}
+              the tier and the reason.
+            </p>
+            <CodeBlock code={CURL} language="Shell" />
+          </Step>
+          <Step id="limits" title="Limits and errors">
+            <p className="text-muted-foreground">
+              Errors use the OpenAI format. Rate limits return 429 with <code className="rounded bg-muted px-1 py-0.5 font-mono text-sm">Retry-After</code>; a
+              spent budget returns 429 <code className="rounded bg-muted px-1 py-0.5 font-mono text-sm">budget_exceeded</code>. Use the playground in the app to try
+              models and see the cache, routing and redaction decisions for each request.
+            </p>
+          </Step>
+        </article>
+      </div>
+    </>
+  );
+}
+
+const SECTIONS = [
+  ["key", "Create an API key"],
+  ["node", "Node.js"],
+  ["python", "Python"],
+  ["headers", "See what happened"],
+  ["limits", "Limits and errors"],
+] as const;
+
+function Step({ id, n, title, children }: { id: string; n?: number; title: string; children: ReactNode }) {
+  return (
+    <section id={id} className="scroll-mt-24 space-y-4">
+      <h2 className="flex items-center gap-3 text-xl font-semibold tracking-tight">
+        {n ? (
+          <span className="flex size-7 items-center justify-center rounded-full bg-foreground font-mono text-xs text-background" aria-hidden>
+            {n}
+          </span>
+        ) : null}
+        <span>
+          {n ? <span className="sr-only">{n}. </span> : null}
+          {title}
+        </span>
+      </h2>
+      {children}
+    </section>
   );
 }

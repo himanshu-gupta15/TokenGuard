@@ -1,26 +1,25 @@
 import type { ReactNode } from "react";
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { AlertCircle } from "lucide-react";
 
 export function AuthCard({ title, description, children, footer }: { title: string; description?: ReactNode; children: ReactNode; footer?: ReactNode }) {
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>
-          <h1 className="text-xl font-semibold">{title}</h1>
-        </CardTitle>
-        {description ? <CardDescription>{description}</CardDescription> : null}
-      </CardHeader>
-      <CardContent className="space-y-4">{children}</CardContent>
-      {footer ? <CardFooter className="justify-center text-sm text-muted-foreground">{footer}</CardFooter> : null}
-    </Card>
+    <div data-slot="card" className="space-y-7">
+      <div className="space-y-2">
+        <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+        {description ? <div className="text-sm text-muted-foreground">{description}</div> : null}
+      </div>
+      <div className="space-y-5">{children}</div>
+      {footer ? <div className="border-t pt-6 text-center text-sm text-muted-foreground">{footer}</div> : null}
+    </div>
   );
 }
 
 export function Divider({ label }: { label: string }) {
   return (
-    <div className="relative py-1 text-center text-xs uppercase text-muted-foreground">
-      <span className="absolute inset-x-0 top-1/2 -z-10 border-t" aria-hidden />
-      <span className="bg-card px-2">{label}</span>
+    <div className="flex items-center gap-3 text-xs text-muted-foreground uppercase">
+      <span className="h-px flex-1 bg-border" aria-hidden />
+      <span>{label}</span>
+      <span className="h-px flex-1 bg-border" aria-hidden />
     </div>
   );
 }
@@ -28,8 +27,9 @@ export function Divider({ label }: { label: string }) {
 export function FormError({ message }: { message: string | null }) {
   if (!message) return null;
   return (
-    <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
-      {message}
+    <p role="alert" className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/[0.06] px-3 py-2.5 text-sm text-destructive">
+      <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden />
+      <span>{message}</span>
     </p>
   );
 }

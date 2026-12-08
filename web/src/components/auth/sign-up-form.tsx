@@ -62,7 +62,7 @@ export function SignUpForm({ next }: { next: string | null }) {
           </p>
         </div>
         <FormError message={error} />
-        <Button type="submit" className="w-full" disabled={isSubmitting}>
+        <Button type="submit" size="lg" className="w-full" disabled={isSubmitting}>
           {isSubmitting ? "Creating your account…" : "Create account"}
         </Button>
         <p className="text-center text-xs text-muted-foreground">

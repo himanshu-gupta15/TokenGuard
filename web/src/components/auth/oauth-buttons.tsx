@@ -37,10 +37,10 @@ export function OAuthButtons({ onSignedIn, onError }: { onSignedIn: (r: SessionR
   };
   return (
     <div className="grid gap-2">
-      <Button type="button" variant="outline" disabled={busy !== null} onClick={() => go("google")}>
+      <Button type="button" variant="outline" size="lg" disabled={busy !== null} onClick={() => go("google")}>
         <GoogleIcon /> {busy === "google" ? "Opening Google…" : "Continue with Google"}
       </Button>
-      <Button type="button" variant="outline" disabled={busy !== null} onClick={() => go("github")}>
+      <Button type="button" variant="outline" size="lg" disabled={busy !== null} onClick={() => go("github")}>
         <GitHubIcon /> {busy === "github" ? "Opening GitHub…" : "Continue with GitHub"}
       </Button>
     </div>

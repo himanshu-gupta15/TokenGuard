@@ -55,7 +55,7 @@ function Example({ e }: { e: DetectorTest["examples"][number] }) {
   parts.push(e.text.slice(at));
   return (
     <li className="flex items-start gap-2 text-sm">
-      <span aria-label={e.ok ? "passes" : "fails"} className={e.ok ? "text-green-600 dark:text-green-400" : "text-destructive"}>
+      <span aria-label={e.ok ? "passes" : "fails"} className={e.ok ? "text-success" : "text-destructive"}>
         {e.ok ? "✓" : "✗"}
       </span>
       <span className="min-w-0 break-all font-mono">{parts}</span>
@@ -107,7 +107,7 @@ function DetectorForm({ initial, onDone }: { initial?: Detector; onDone: () => v
   const canSave = name.trim() !== "" && lines(should).length > 0 && test?.passed === true && !testing;
   return (
     <form
-      className="space-y-4 rounded-lg border p-4"
+      className="space-y-4 rounded-xl border bg-card p-5 shadow-xs"
       onSubmit={(e) => {
         e.preventDefault();
         setError(null);
@@ -143,7 +143,7 @@ function DetectorForm({ initial, onDone }: { initial?: Detector; onDone: () => v
         {test && !test.valid ? <p className="text-sm text-destructive">{test.error}</p> : null}
         {test && test.valid ? (
           <>
-            <p className={test.passed ? "text-sm text-green-700 dark:text-green-400" : "text-sm text-destructive"}>
+            <p className={test.passed ? "text-sm text-success" : "text-sm text-destructive"}>
               {test.passed ? "All examples pass." : lines(should).length === 0 ? "Add at least one example that should match." : "Some examples do not behave as expected."}
             </p>
             <ul className="mt-2 space-y-1">
@@ -200,7 +200,7 @@ export function PiiDetectors() {
         ) : (
           <>
             {!list.data.applied ? (
-              <p className="rounded-md border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
+              <p className="rounded-lg border bg-surface px-3 py-2 text-sm text-muted-foreground">
                 Custom detectors are part of the Team plan.{list.data.data.length > 0 ? " The ones below are kept but not applied." : ""}{" "}
                 {org.can("OWNER") ? (
                   <Link href={`${org.base}/billing`} className="font-medium underline underline-offset-4">

@@ -62,8 +62,8 @@ export function SavingsDemo() {
 
   const share = before > 0 ? saved / before : 0;
   return (
-    <div className="grid gap-6 rounded-xl border bg-card p-6 shadow-sm md:grid-cols-[1fr_1.1fr]">
-      <div className="space-y-5">
+    <div className="grid gap-8 rounded-2xl border bg-card p-6 shadow-sm sm:p-8 md:grid-cols-[1fr_1.1fr]">
+      <div className="space-y-6">
         <div className="space-y-2">
           <Label htmlFor="demo-model">Model you use today</Label>
           <Select value={model} onValueChange={(v) => setModel(v as ModelId)}>
@@ -94,45 +94,45 @@ export function SavingsDemo() {
             </SelectContent>
           </Select>
         </div>
-        <div className="flex items-center justify-between gap-4">
+        <div className="flex items-center justify-between gap-4 rounded-xl border bg-surface px-4 py-3">
           <Label htmlFor="demo-routing" className="leading-snug">
             Cost-aware routing (<code className="font-mono text-xs">model: &quot;auto&quot;</code>)
           </Label>
           <Switch id="demo-routing" checked={routing} onCheckedChange={setRouting} />
         </div>
-        <p className="text-xs text-muted-foreground">
+        <p className="text-xs leading-relaxed text-muted-foreground">
           Assumes {prompt} prompt and {answer} answer tokens per request, a {pct(MEASURED_HIT_RATE)} cache hit rate and {pct(MEASURED_ROUTING_SAVING)} saved by routing:
           the measured results of our benchmarks. Your traffic will differ.
         </p>
       </div>
       <div className="space-y-4">
-        <div aria-live="polite" className="rounded-lg bg-primary/5 p-4">
+        <div aria-live="polite" className="relative overflow-hidden rounded-xl border border-brand/20 bg-brand-soft/60 p-5">
           <p className="text-sm text-muted-foreground">Estimated monthly bill</p>
-          <p className="mt-1 text-3xl font-semibold tabular-nums">
+          <p className="mt-1.5 text-4xl font-semibold tracking-tight tabular-nums">
             {usd(after, 0)} <span className="text-base font-normal text-muted-foreground line-through">{usd(before, 0)}</span>
           </p>
-          <p className="mt-1 text-sm font-medium text-emerald-700 dark:text-emerald-400">
+          <p className="mt-2 inline-flex items-center rounded-full bg-background/80 px-2.5 py-0.5 text-sm font-medium text-success">
             {usd(saved, 0)} saved ({pct(share, 0)})
           </p>
         </div>
-        <div className="rounded-lg border">
-          <div className="flex items-center justify-between border-b px-3 py-2 text-xs text-muted-foreground">
-            <span>Simulated traffic</span>
+        <div className="overflow-hidden rounded-xl border">
+          <div className="flex items-center justify-between border-b bg-surface px-4 py-2.5 text-xs text-muted-foreground">
+            <span className="flex items-center gap-2"><span className="size-1.5 animate-pulse rounded-full bg-success" aria-hidden />Simulated traffic</span>
             <span className="tabular-nums">
               {running.requests} requests · {usd(running.saved, 4)} saved
             </span>
           </div>
           <ul className="divide-y text-sm" aria-label="Simulated requests">
             {ticks.map((t) => (
-              <li key={t.id} className="flex items-center justify-between px-3 py-1.5 font-mono text-xs">
+              <li key={t.id} className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 px-4 py-2 font-mono text-xs">
                 <span>req #{t.id}</span>
-                <span className={t.hit ? "text-emerald-700 dark:text-emerald-400" : "text-muted-foreground"}>
+                <span className={t.hit ? "rounded-full bg-success-soft px-2 py-0.5 text-success" : "rounded-full bg-muted px-2 py-0.5 text-muted-foreground"}>
                   {t.hit ? "cache hit" : routing ? "routed" : "provider"}
                 </span>
-                <span className="tabular-nums">{t.saved > 0 ? `−${usd(t.saved, 5)}` : usd(0, 5)}</span>
+                <span className="text-right tabular-nums">{t.saved > 0 ? `−${usd(t.saved, 5)}` : usd(0, 5)}</span>
               </li>
             ))}
-            {ticks.length === 0 ? <li className="px-3 py-1.5 text-xs text-muted-foreground">Starting…</li> : null}
+            {ticks.length === 0 ? <li className="px-4 py-2 text-xs text-muted-foreground">Starting…</li> : null}
           </ul>
         </div>
       </div>

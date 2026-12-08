@@ -83,7 +83,7 @@ function InviteForm() {
         </form>
         <FormError message={error} />
         {link?.invite_url ? (
-          <div className="space-y-1.5 rounded-md border bg-muted/40 p-3 text-sm" role="status">
+          <div className="space-y-1.5 rounded-lg border bg-surface p-3 text-sm" role="status">
             <p>{link.emailed ? `We emailed ${link.email}. You can also share this link:` : `Send this link to ${link.email}. It is shown only now:`}</p>
             <div className="flex items-center gap-2">
               <code className="flex-1 break-all font-mono text-xs" data-testid="invite-link">
@@ -232,7 +232,7 @@ export function Team() {
         ) : list.length === 0 ? (
           <EmptyState title="No members" />
         ) : (
-          <div className="overflow-x-auto rounded-xl border">
+          <div className="overflow-x-auto rounded-xl border bg-card shadow-xs">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -302,7 +302,7 @@ export function Team() {
           <>
             <InviteForm />
             <section aria-labelledby="pending-invites" className="space-y-2">
-              <h2 id="pending-invites" className="text-sm font-medium">
+              <h2 id="pending-invites" className="text-base font-semibold tracking-tight">
                 Pending invites
               </h2>
               <PendingInvites />
