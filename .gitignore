@@ -6,3 +6,6 @@ coverage/
 .DS_Store
 src/generated/
 bench/embedder/
+
+# Production values for deploying (never commit)
+deploy.env
